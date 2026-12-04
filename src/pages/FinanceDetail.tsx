@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Button,
@@ -14,7 +14,7 @@ import {
 } from '../ui/components';
 import { useApp } from '../store';
 import { financeRepo, insertRow, refs, softDelete, tripRepo, uid, updateRow, usedMonths } from '../db/repo';
-import { fmtDate, monthLabel, monthKey, payMonthChoices, prevMonthKey, todayIso } from '../lib/format';
+import { fmtDate, monthLabel, payMonthChoices, prevMonthKey, todayIso } from '../lib/format';
 import { FINANCE_KINDS, type FinanceOp } from '../types';
 
 export default function FinanceDetail() {
@@ -27,9 +27,18 @@ export default function FinanceDetail() {
   const [opId, setOpId] = useState(id);
   const [form, setForm] = useState<FinanceOp | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const creating = useRef(id);
 
   useEffect(() => {
-    if (id === 'new') {
+    if (id !== 'new') {
+      setOpId(id);
+      // Вернулись на существующую запись — при следующем «new» создаём заново
+      creating.current = id;
+      return;
+    }
+    if (creating.current === 'new') return;
+    creating.current = 'new';
+    {
       const newId = uid();
       const today = todayIso();
       insertRow('finance_ops', {
@@ -46,8 +55,6 @@ export default function FinanceDetail() {
       touch();
       setOpId(newId);
       navigate(`/finance/${newId}`, { replace: true });
-    } else {
-      setOpId(id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -92,6 +99,18 @@ export default function FinanceDetail() {
     };
   }
 
+  /**
+   * «Месяц оплаты» — это месяц, к которому относится зарплата. Для операции
+   * «начислено» он означает месяц работы и меняется вместе с датой: раньше
+   * начисление за 31 декабря оставалось в декабре, даже если дата стала 1 января.
+   * Для «поступило» месяц оплаты свой: деньги приходят за прошлый месяц, и
+   * трогать его при смене даты поступления нельзя.
+   */
+  function withMonth(f: FinanceOp): FinanceOp {
+    if (f.kind !== 'charge') return f;
+    return { ...f, pay_month: f.date.slice(0, 7) };
+  }
+
   function save() {
     if (!form) return;
     updateRow('finance_ops', form.id, payload(form));
@@ -106,7 +125,7 @@ export default function FinanceDetail() {
    */
   function edit(patch: Partial<FinanceOp>) {
     if (!form) return;
-    const next = { ...form, ...patch };
+    const next = withMonth({ ...form, ...patch });
     setForm(next);
     updateRow('finance_ops', form.id, payload(next));
     touch();
@@ -114,7 +133,7 @@ export default function FinanceDetail() {
 
   return (
     <Page
-      title="Изменить операцию"
+      title="Операция"
       onBack={() => navigate(-1)}
       actions={
         <>
@@ -126,16 +145,16 @@ export default function FinanceDetail() {
         <Field label="Дата операции" required>
           <DateInput
             value={form.date}
-            onChange={(v) => {
-              const date = v ?? todayIso();
-              edit({ date, pay_month: form.pay_month ?? monthKey(date) });
-            }}
+            onChange={(v) => edit({ date: v ?? todayIso() })}
           />
         </Field>
         <Field label="Тип операции" required>
           <Select
             value={form.kind}
-            onChange={(v) => edit({ kind: (v ?? 'charge') as FinanceOp['kind'] })}
+            onChange={(v) => {
+              const kind = (v ?? 'charge') as FinanceOp['kind'];
+              edit({ kind, pay_month: kind === 'charge' ? form.date.slice(0, 7) : form.pay_month });
+            }}
             options={FINANCE_KINDS}
             placeholder="Начислено"
           />

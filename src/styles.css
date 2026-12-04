@@ -184,7 +184,9 @@ body {
 }
 
 .page-body {
-  padding: 12px 12px calc(var(--nav-h) + 28px);
+  /* Снизу оставляем место не только под меню, но и под кнопкой «＋»,
+     иначе последняя кнопка страницы оказывается прямо под ней */
+  padding: 12px 12px calc(var(--nav-h) + 92px);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -218,6 +220,22 @@ body {
   display: flex;
   gap: 6px;
   align-items: center;
+}
+
+/* На узком экране шапку делят заголовок, индикатор сохранения и кнопки:
+   чуть уменьшаем заголовок и поджимаем плашку, чтобы он не обрезался */
+@media (max-width: 430px) {
+  .topbar h1 {
+    font-size: 18px;
+  }
+
+  .save-badge {
+    padding: 3px 7px;
+  }
+
+  .topbar {
+    gap: 6px;
+  }
 }
 
 /* Кнопки */
@@ -529,6 +547,20 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* Длинный список на телефоне — листом снизу: видно больше строк и не надо
+   искать раскрывашку в прокручиваемой шторке */
+[data-view='phone'] .select-menu-sheet {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(10px + var(--safe-bottom));
+  z-index: 90;
+  max-height: 62vh;
+  margin-top: 0;
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg);
 }
 
 .select-empty {
@@ -1351,6 +1383,41 @@ button.save-badge {
   color: var(--muted);
 }
 
+/* Машина на главной — одна строка вместо карточки */
+.veh-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.veh-line:active {
+  background: var(--bg-soft);
+}
+
+/* Кнопка-ссылка внутри строки текста: выглядит как ссылка, работает как кнопка */
+.link-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--brand);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-btn:active {
+  opacity: 0.7;
+}
+
 .small {
   font-size: 12.5px;
 }
@@ -2124,11 +2191,11 @@ body {
 
 .splash-truck {
   width: min(88vw, 430px);
-  animation: splash-truck-in 1.05s cubic-bezier(0.18, 0.92, 0.25, 1) both;
+  animation: splash-truck-in 0.7s cubic-bezier(0.18, 0.92, 0.25, 1) both;
 }
 
 .splash-truck-bob {
-  animation: splash-bob 1.5s ease-in-out 1.05s infinite;
+  animation: splash-bob 1.5s ease-in-out 0.72s infinite;
 }
 
 .splash-truck-svg {
@@ -2145,14 +2212,14 @@ body {
   letter-spacing: 0.01em;
   color: #eafcff;
   text-shadow: 0 8px 26px rgba(2, 10, 20, 0.5);
-  animation: splash-rise 0.7s ease 0.5s both;
+  animation: splash-rise 0.45s ease 0.25s both;
 }
 
 .splash-sub {
   margin: 6px 0 0;
   font-size: clamp(13px, 3.6vw, 16px);
   color: rgba(234, 252, 255, 0.74);
-  animation: splash-rise 0.7s ease 0.72s both;
+  animation: splash-rise 0.45s ease 0.36s both;
 }
 
 /* Дорога с бегущей разметкой */
@@ -2188,7 +2255,7 @@ body {
   border-radius: 4px;
   background: rgba(234, 252, 255, 0.2);
   overflow: hidden;
-  animation: splash-rise 0.7s ease 0.9s both;
+  animation: splash-rise 0.45s ease 0.48s both;
 }
 
 .splash-bar span {
@@ -2197,7 +2264,7 @@ body {
   width: 0;
   border-radius: 4px;
   background: linear-gradient(90deg, #f0b654, #ffe3ab);
-  animation: splash-bar var(--splash-ms, 3000ms) linear both;
+  animation: splash-bar var(--splash-ms, 1400ms) linear both;
 }
 
 @keyframes splash-truck-in {
@@ -2528,7 +2595,7 @@ body {
 .page-body {
   padding-left: calc(12px + var(--safe-left));
   padding-right: calc(12px + var(--safe-right));
-  padding-bottom: calc(var(--nav-h) + var(--safe-bottom) + 28px);
+  padding-bottom: calc(var(--nav-h) + var(--safe-bottom) + 92px);
 }
 
 .toasts {
@@ -2688,6 +2755,12 @@ body {
 }
 
 [data-view='tablet'] .page-body > .stat-grid {
+  grid-column: 1 / -1;
+}
+/* Строка машины короткая: на широком экране тянем её во всю ширину,
+   иначе рядом с высокой карточкой листа остаётся пустое место */
+[data-view='tablet'] .page-body > .veh-line,
+[data-view='tablet'] .page-body > .home-money-note {
   grid-column: 1 / -1;
 }
 

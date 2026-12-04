@@ -1,10 +1,10 @@
 /** Общие элементы интерфейса. */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { monthChoices, monthLabel } from '../lib/format';
+import { monthChoices, monthLabel, fromLocalInput, toLocalInput } from '../lib/format';
 import { usedMonths } from '../db/repo';
 import { useApp } from '../store';
-import { SELECT_SEARCH_FROM, filterOptions, type SelectOption } from './select';
+import { SELECT_SEARCH_FROM, SELECT_SHEET_FROM, filterOptions, type SelectOption } from './select';
 import { SaveBadge } from './SaveBadge';
 
 /** Месяцы с данными; база может быть ещё не готова */
@@ -166,8 +166,19 @@ export function NumberInput({
         }
       }}
       onBlur={() => {
+        // Опечатка вида «1.2.3» давала в поле «NaN». Разбираем ещё раз и, если
+        // число не сложилось, возвращаем последнее верное значение из формы.
         const cleaned = text.replace(/\s/g, '').replace(',', '.');
-        setText(cleaned === '' ? '' : String(Number(cleaned)));
+        if (cleaned === '') {
+          setText('');
+          return;
+        }
+        const n = Number(cleaned);
+        if (Number.isFinite(n)) {
+          setText(String(n));
+        } else {
+          setText(value === null || value === undefined ? '' : String(value));
+        }
       }}
     />
   );
@@ -270,7 +281,15 @@ export function Select<T extends string>({
         <span className="select-label">{selected ? selected.label : placeholder}</span>
       </button>
       {open ? (
-        <SelectMenu value={value} options={options} placeholder={placeholder} onPick={pick} />
+        <SelectMenu
+          value={value}
+          options={options}
+          placeholder={placeholder}
+          onPick={pick}
+          // Длинный список на телефоне открываем листом снизу: в тесной шторке
+          // раскрывашка уезжала вниз и её приходилось искать прокруткой
+          sheet={options.length >= SELECT_SHEET_FROM}
+        />
       ) : null}
     </div>
   );
@@ -282,11 +301,14 @@ export function SelectMenu<T extends string>({
   options,
   placeholder,
   onPick,
+  sheet = false,
 }: {
   value: T | null;
   options: SelectOption<T>[];
   placeholder: string;
   onPick: (v: T | null) => void;
+  /** Лист снизу экрана вместо раскрывашки под полем */
+  sheet?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const searchable = options.length >= SELECT_SEARCH_FROM;
@@ -294,7 +316,7 @@ export function SelectMenu<T extends string>({
   const anyLogo = options.some((o) => o.logo);
 
   return (
-    <div className="select-menu">
+    <div className={`select-menu ${sheet ? 'select-menu-sheet' : ''}`}>
       {searchable ? (
         <input
           className="input select-search"
@@ -364,22 +386,14 @@ export function DateTimeInput({
   value: string | null;
   onChange: (v: string | null) => void;
 }) {
-  const local = value ? toLocal(value) : '';
   return (
     <input
       type="datetime-local"
       className="input"
-      value={local}
-      onChange={(e) => onChange(e.target.value ? new Date(e.target.value).toISOString() : null)}
+      value={toLocalInput(value)}
+      onChange={(e) => onChange(fromLocalInput(e.target.value))}
     />
   );
-}
-
-function toLocal(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -388,9 +402,35 @@ type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   block?: boolean;
 };
 
+/** Подпись кнопки-значка для чтения с экрана: без неё «корзина» читается как «кнопка» */
+const ICON_LABELS: Partial<Record<IconName, string>> = {
+  trash: 'Удалить',
+  edit: 'Изменить',
+  plus: 'Добавить',
+  refresh: 'Обновить',
+  check: 'Готово',
+  close: 'Закрыть',
+  back: 'Назад',
+  copy: 'Копировать',
+  share: 'Поделиться',
+  download: 'Скачать',
+  upload: 'Загрузить',
+  search: 'Найти',
+  eye: 'Посмотреть',
+  pin: 'Координаты',
+  up: 'Выше',
+  down: 'Ниже',
+};
+
 export function Button({ variant = 'soft', icon, block, children, ...rest }: BtnProps) {
+  // Кнопка из одного значка должна называться: иначе экранный диктор читает «кнопка»
+  const label = rest['aria-label'] ?? (!children && icon ? ICON_LABELS[icon] : undefined);
   return (
-    <button {...rest} className={`btn btn-${variant} ${block ? 'btn-block' : ''} ${rest.className ?? ''}`}>
+    <button
+      {...rest}
+      aria-label={label}
+      className={`btn btn-${variant} ${block ? 'btn-block' : ''} ${rest.className ?? ''}`}
+    >
       {icon ? <Icon name={icon} /> : null}
       {children ? <span>{children}</span> : null}
     </button>
@@ -626,6 +666,7 @@ export function Confirm({
   onCancel,
   onConfirm,
   confirmLabel = 'Удалить',
+  cancelLabel = 'Отмена',
   confirmVariant = 'danger',
 }: {
   open: boolean;
@@ -634,6 +675,7 @@ export function Confirm({
   onCancel: () => void;
   onConfirm: () => void;
   confirmLabel?: string;
+  cancelLabel?: string;
   confirmVariant?: 'danger' | 'primary' | 'success';
 }) {
   return (
@@ -643,7 +685,7 @@ export function Confirm({
       onClose={onCancel}
       footer={
         <>
-          <Button onClick={onCancel}>Отмена</Button>
+          <Button onClick={onCancel}>{cancelLabel}</Button>
           <Button variant={confirmVariant} onClick={onConfirm}>
             {confirmLabel}
           </Button>

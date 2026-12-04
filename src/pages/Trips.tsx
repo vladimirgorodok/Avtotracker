@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { Button, Card, defaultFilterMonth, Empty, MonthPicker, SearchBar, Tabs } from '../ui/components';
 import { useApp } from '../store';
 import { refs, tripRepo, waybillRepo } from '../db/repo';
-import { summarizeTrip, sortTrips } from '../lib/calc';
+import { summarizeTrips, sortTrips } from '../lib/calc';
+import type { TripSummary } from '../lib/calc';
 import { monthKey, todayMonthKey, plural } from '../lib/format';
 import { TripCard } from './Home';
 import { SaveBadge } from '../ui/SaveBadge';
@@ -17,18 +18,22 @@ export default function Trips() {
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<Tab>('all');
 
+  /** Сколько перевозок есть всего: по нему видно, что пусто из-за фильтра месяца */
+  const totalAll = useMemo(() => {
+    return summarizeTrips(tripRepo.all()).length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision]);
+
   const items = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    const matchesTab = (t: ReturnType<typeof summarizeTrip>) => {
+    const matchesTab = (t: TripSummary) => {
       if (tab === 'all') return true;
       if (tab === 'planned') return !t.completed;
       if (tab === 'done') return t.completed;
       return t.charged;
     };
     return sortTrips(
-      tripRepo
-        .all()
-        .map(summarizeTrip)
+      summarizeTrips(tripRepo.all())
         .filter((t) => {
           const wb = waybillRepo.get(t.trip.waybill_id);
           if (month && monthKey(wb?.date_out ?? t.trip.created_at) !== month) return false;
@@ -83,7 +88,18 @@ export default function Trips() {
 
         {items.length === 0 ? (
           <Card>
-            <Empty text="Перевозок нет" action={<Button variant="primary" icon="plus" onClick={() => navigate('/trips/new')}>Добавить</Button>} />
+            {month && totalAll > 0 ? (
+              <Empty
+                text="За выбранный месяц перевозок нет"
+                action={
+                  <Button variant="primary" icon="check" onClick={() => setMonth('')}>
+                    Показать все ({totalAll})
+                  </Button>
+                }
+              />
+            ) : (
+              <Empty text="Перевозок нет" action={<Button variant="primary" icon="plus" onClick={() => navigate('/trips/new')}>Добавить</Button>} />
+            )}
           </Card>
         ) : (
           <div className="stack">

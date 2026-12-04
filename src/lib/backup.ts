@@ -3,7 +3,7 @@
 import { dbSync } from '../db';
 import { allSettings, insertRow, nowIso, setSetting, updateRow } from '../db/repo';
 import { saveBinaryFile } from '../db/storage';
-import { DEFAULT_SETTINGS, TABLES, type AppSettings, type TableName } from '../types';
+import { DEFAULT_SETTINGS, TABLES, type AppSettings, type TableName, type Waybill } from '../types';
 import { fmtDate, fmtMoney, fmtNumber, monthLabel, todayIso } from './format';
 import { sameWaybill, summarizeFinance, summarizeTrip, summarizeWaybill } from './calc';
 import { normalizeName, SAME_BY_NAME } from './names';
@@ -375,7 +375,7 @@ function redirected(
  * При слиянии записи из файла переводятся на свою запись, а пустые поля своей
  * дополняются из облачной копии: ничего из того, что уже введено, не затирается.
  */
-export function importJson(text: string, overwrite = false): ImportResult {
+export function importJson(text: string, overwrite = false, mergeByTime = false): ImportResult {
   const payload = JSON.parse(text) as {
     app?: string;
     tables?: Record<string, Record<string, unknown>[]>;
@@ -495,12 +495,38 @@ export function importJson(text: string, overwrite = false): ImportResult {
 
         const clean = redirected(table, row, waybillOf, refs);
 
-        const exists = dbSync().one<{ id: string }>(`SELECT id FROM ${table} WHERE id = ?`, [id]);
+        const exists =
+          dbSync().one<{ id: string; updated_at: string | null }>(
+            `SELECT id, updated_at FROM ${table} WHERE id = ?`,
+            [id],
+          ) ?? null;
         if (exists) {
           if (overwrite) {
-            const entries = Object.entries(clean).filter(([k]) => k !== 'id');
-            updateRow(table, id, Object.fromEntries(entries));
-            updated++;
+            // Побеждает более свежая правка: две офлайн-правки одной записи
+            // больше не затирают друг друга «кто последний загрузил».
+            // Равное время — та же версия записи, её берём из файла: так
+            // восстанавливается и то, что на устройстве испорчено.
+            // При явном импорте файла (не обмене) побеждает файл: человек сам
+            // выбрал «заменить».
+            const mine = Date.parse(String(exists.updated_at ?? '')) || 0;
+            const theirs = Date.parse(textOf(clean.updated_at)) || 0;
+            if (!mergeByTime || theirs >= mine) {
+              // updated_at берём из файла, а не «сейчас»: иначе следующее
+              // устройство решило бы, что запись правили только что
+              const patch: Record<string, unknown> = {};
+              for (const [key, value] of Object.entries(clean)) {
+                if (key === 'id') continue;
+                patch[key] = value;
+              }
+              updateRow(table, id, patch);
+              if (patch.updated_at) {
+                dbSync().run(`UPDATE ${table} SET updated_at = ? WHERE id = ?`, [
+                  String(patch.updated_at),
+                  id,
+                ]);
+              }
+              updated++;
+            } else skipped++;
           } else skipped++;
         } else {
           insertRow(table, clean);
@@ -714,8 +740,10 @@ export async function buildMonthReportPdf(month: string, settings: AppSettings):
     styles: { fontSize: 9, font: 'DejaVu' },
   });
 
+  const totalsByWaybill = new Map(waybills.map((w) => [w.id, summarizeWaybill(w)]));
+  const totals = (w: Waybill) => totalsByWaybill.get(w.id);
   const rows = waybills.map((w) => {
-    const s = summarizeWaybill(w);
+    const s = totals(w)!;
     return [
       `${fmtDate(w.date_out)} — ${w.date_in ? fmtDate(w.date_in) : 'открыт'}`,
       s.vehicleTitle,
@@ -726,9 +754,9 @@ export async function buildMonthReportPdf(month: string, settings: AppSettings):
       fmtMoney(s.charged, settings.currency),
     ];
   });
-  const mileageSum = waybills.reduce((s, w) => s + (summarizeWaybill(w).mileage ?? 0), 0);
-  const refuelSum = waybills.reduce((s, w) => s + summarizeWaybill(w).refueled, 0);
-  const chargedSum = waybills.reduce((s, w) => s + summarizeWaybill(w).charged, 0);
+  const mileageSum = waybills.reduce((s, w) => s + (totals(w)!.mileage ?? 0), 0);
+  const refuelSum = waybills.reduce((s, w) => s + totals(w)!.refueled, 0);
+  const chargedSum = waybills.reduce((s, w) => s + totals(w)!.charged, 0);
 
   autoTable.default(doc, {
     // @ts-expect-error lastAutoTable добавляется плагином
@@ -746,8 +774,8 @@ export async function buildMonthReportPdf(month: string, settings: AppSettings):
   });
 
   const trips = monthTrips;
-  const tripRows = trips.map((t) => {
-    const s = summarizeTrip(t);
+  const tripSummaries = trips.map((t) => summarizeTrip(t));
+  const tripRows = tripSummaries.map((s) => {
     return [
       fmtDate(s.dateLoad),
       s.title,
@@ -768,10 +796,10 @@ export async function buildMonthReportPdf(month: string, settings: AppSettings):
             [
               `Итого, перевозок ${trips.length}`,
               '',
-              String(trips.reduce((s, t) => s + summarizeTrip(t).pointsCount, 0)),
-              fmtNumber(trips.reduce((s, t) => s + summarizeTrip(t).totalWeight, 0)),
+              String(tripSummaries.reduce((s, t) => s + t.pointsCount, 0)),
+              fmtNumber(tripSummaries.reduce((s, t) => s + t.totalWeight, 0)),
               fmtMoney(
-                trips.reduce((s, t) => s + summarizeTrip(t).amount, 0),
+                tripSummaries.reduce((s, t) => s + t.amount, 0),
                 settings.currency,
               ),
             ],

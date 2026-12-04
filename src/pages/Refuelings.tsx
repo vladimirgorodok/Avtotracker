@@ -28,6 +28,12 @@ export default function Refuelings() {
 
   const total = items.reduce((s, r) => s + r.volume, 0);
 
+  /** Сколько заправок всего: пусто может быть из-за фильтра месяца */
+  const totalAll = useMemo(() => {
+    return refuelRepo.list().length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision]);
+
   return (
     <div className="page">
       <header className="topbar">
@@ -76,7 +82,18 @@ export default function Refuelings() {
 
         {items.length === 0 ? (
           <Card>
-            <Empty text="Заправок нет" />
+            {month && totalAll > 0 ? (
+              <Empty
+                text="За выбранный месяц заправок нет"
+                action={
+                  <Button variant="primary" icon="check" onClick={() => setMonth('')}>
+                    Показать все ({totalAll})
+                  </Button>
+                }
+              />
+            ) : (
+              <Empty text="Заправок нет" />
+            )}
           </Card>
         ) : (
           <div className="list">

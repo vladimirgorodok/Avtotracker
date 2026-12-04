@@ -183,6 +183,9 @@ export interface SettingRow {
 
 export type AppPalette = 'navy' | 'teal';
 
+/** Тема: светлая, тёмная или как в системе */
+export type AppTheme = 'light' | 'dark' | 'auto';
+
 /**
  * Вид приложения: 'auto' — сам подбирает по экрану (широкий альбомный — планшет),
  * 'phone' — всегда узкая колонка, 'tablet' — всегда широкий вид с меню слева.
@@ -194,7 +197,7 @@ export interface AppSettings {
   extra_point_amount: number;
   base_points: number;
   currency: string;
-  theme: 'light' | 'dark';
+  theme: AppTheme;
   /** Цветовая гамма приложения */
   palette: AppPalette;
   /** Вид: как удобнее приложению, только телефон или только планшет */

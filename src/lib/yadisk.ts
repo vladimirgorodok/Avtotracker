@@ -923,7 +923,9 @@ export async function pullFromDisk(
       // Замена необратима: сначала оставляем копию того, что есть на устройстве
       await getDb().then((db) => db.snapshot()).catch(() => undefined);
     }
-    result = replace ? replaceFromJson(text) : importJson(text, true);
+    // Обмен: при совпадении записи побеждает более свежая правка, а не та,
+    // что загрузилась последней
+    result = replace ? replaceFromJson(text) : importJson(text, true, true);
   } catch (error) {
     throw new CloudError(
       error instanceof Error ? error.message : 'Не удалось прочитать данные из облака',

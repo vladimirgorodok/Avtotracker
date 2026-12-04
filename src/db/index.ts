@@ -194,6 +194,7 @@ export class Db {
 
   private touch() {
     this.dirty = true;
+    bumpDataVersion();
     // во время транзакции базу на диск не пишем: дождёмся коммита
     if (this.inTx) return;
     if (persistTimer) clearTimeout(persistTimer);
@@ -238,6 +239,7 @@ export class Db {
     this.db.close();
     if (!SQL) throw new Error('База не инициализирована');
     this.db = new SQL.Database(bytes);
+    bumpDataVersion();
     this.migrate();
     // Пользователь сам заменил базу: непрочитанный файл откладываем в сторону
     if (this.blocked) {
@@ -253,6 +255,17 @@ export class Db {
 }
 
 let instance: Db | null = null;
+
+/** Номер изменения базы: растёт на каждой записи — по нему сбрасываются кэши */
+let dataVersion = 0;
+
+export function bumpDataVersion(): void {
+  dataVersion++;
+}
+
+export function currentDataVersion(): number {
+  return dataVersion;
+}
 
 export async function getDb(): Promise<Db> {
   if (!instance) instance = await Db.open();

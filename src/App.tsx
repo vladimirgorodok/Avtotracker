@@ -9,6 +9,8 @@ import { QuickMoneyModal, QuickRefuelModal } from './ui/QuickActions';
 import { Splash } from './ui/Splash';
 import { StartScreen } from './ui/StartScreen';
 import { ExitScreen } from './ui/ExitScreen';
+import { ErrorBoundary } from './ui/ErrorBoundary';
+import { ScrollMemory } from './ui/ScrollMemory';
 import Home from './pages/Home';
 import Waybills from './pages/Waybills';
 import WaybillDetail from './pages/WaybillDetail';
@@ -46,11 +48,16 @@ function BottomNav({ onCreate }: { onCreate: () => void }) {
     { to: '/trips', label: 'Поездки', icon: 'route' },
     { to: '/more', label: 'Ещё', icon: 'menu' },
   ];
+  // В карточке записи кнопка «＋» не нужна: она висит над списком кнопок самой
+  // карточки и перекрывает их. Создавать записи — дело списков, не карточки.
+  const inDetail = /^\/[^/]+\/[^/]+/.test(loc.pathname);
   return (
     <>
-      <button className="fab" onClick={onCreate} aria-label="Добавить">
-        <Icon name="plus" size={26} />
-      </button>
+      {inDetail ? null : (
+        <button className="fab" onClick={onCreate} aria-label="Добавить">
+          <Icon name="plus" size={26} />
+        </button>
+      )}
       <nav className="bottom-nav">
         {items.map((it, idx) => (
           <NavLink
@@ -95,6 +102,15 @@ function BackExit({ onExit }: { onExit: () => void }) {
   return null;
 }
 
+/**
+ * Ошибка одного экрана не должна уносить всё приложение: перехватчик стоит
+ * вокруг страниц и сбрасывается при переходе, а меню остаётся на месте.
+ */
+function ScreenBoundary({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  return <ErrorBoundary key={pathname}>{children}</ErrorBoundary>;
+}
+
 function CreateSheet({
   open,
   onClose,
@@ -112,18 +128,12 @@ function CreateSheet({
   const touch = useApp((s) => s.touch);
   const notify = useApp((s) => s.notify);
   const settings = useApp((s) => s.settings);
+  /** Открытый лист на сегодня: спрашиваем, открыть его или завести второй */
+  const [twin, setTwin] = useState<string | null>(null);
 
-  function newWaybill() {
+  function createWaybill() {
     const pre = autoFillForNewWaybill(settings.last_vehicle_id || null);
     const today = todayIso();
-    // Лист на этот день уже открыт — открываем его, а не заводим второй
-    const twin = sameWaybill({ date_out: today, status: 'open', vehicle_id: pre.vehicle_id, date_in: null });
-    if (twin) {
-      notify('Путевой лист на сегодня уже открыт', 'info');
-      onClose();
-      navigate(`/waybills/${twin.id}`);
-      return;
-    }
     const id = uid();
     insertRow('waybills', {
       id,
@@ -137,17 +147,35 @@ function CreateSheet({
       status: 'open',
     });
     touch();
+    setTwin(null);
     onClose();
     navigate(`/waybills/${id}`);
+  }
+
+  function newWaybill() {
+    const pre = autoFillForNewWaybill(settings.last_vehicle_id || null);
+    const today = todayIso();
+    // Лист на этот день уже открыт — предлагаем открыть его, но вторая смена
+    // за сутки тоже бывает, поэтому второй лист не запрещаем
+    const same = sameWaybill({ date_out: today, status: 'open', vehicle_id: pre.vehicle_id, date_in: null });
+    if (same) {
+      // Шторку создания закрываем: вопрос про лист показываем отдельно
+      onClose();
+      setTwin(same.id);
+      return;
+    }
+    createWaybill();
   }
 
   function newTrip() {
     const id = uid();
     const openWaybill = waybillRepo.open()[0] ?? null;
+    // Сумма не фиксируется: она считается по числу точек маршрута. Если водитель
+    // поправит её руками в карточке, тогда и только тогда она станет «своей».
     insertRow('trips', {
       id,
       waybill_id: openWaybill?.id ?? '',
-      amount: settings.base_amount,
+      amount: null,
       cargo_type_id: null,
       weight: null,
       note: '',
@@ -183,6 +211,7 @@ function CreateSheet({
   }
 
   return (
+    <>
     <Modal open={open} title="Действие" onClose={onClose}>
       <div className="list">
         <button className="list-item tone-accent" onClick={newWaybill}>
@@ -237,6 +266,22 @@ function CreateSheet({
         </button>
       </div>
     </Modal>
+    <Confirm
+      open={twin !== null}
+      title="Лист на сегодня уже открыт"
+      confirmLabel="Завести второй лист"
+      cancelLabel="Открыть существующий"
+      confirmVariant="primary"
+      text="На этот день и эту машину уже есть открытый лист. Можно открыть его — или завести второй, если смена не одна за сутки."
+      onCancel={() => {
+        const id = twin;
+        setTwin(null);
+        onClose();
+        if (id) navigate(`/waybills/${id}`);
+      }}
+      onConfirm={createWaybill}
+    />
+    </>
   );
 }
 
@@ -295,6 +340,27 @@ export default function App() {
   }, [init]);
 
   useEffect(() => {
+    // Копия базы: обновляем её при запуске и раз в сутки, а не только при
+    // выходе через экран закрытия. Иначе после падения процесса копия остаётся
+    // от начала давней сессии.
+    if (!ready) return;
+    let alive = true;
+    const refresh = () => {
+      void getDb()
+        .then((db) => db.refreshBackup())
+        .catch(() => undefined);
+    };
+    refresh();
+    const id = setInterval(() => {
+      if (alive) refresh();
+    }, 24 * 60 * 60 * 1000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [ready]);
+
+  useEffect(() => {
     // Если базу не удалось записать, об этом надо сказать, а не молчать
     setSaveErrorHandler((e) => {
       useApp.getState().notify(
@@ -311,6 +377,18 @@ export default function App() {
     // Пока идут тёмные заставка и окно обмена, значки в строке состояния светлые
     if (splashDone && startPhase !== 'show') applyStatusBarTheme(settings.theme);
   }, [ready, splashDone, startPhase, settings.theme, settings.palette]);
+
+  useEffect(() => {
+    // «Как в телефоне»: тема меняется вместе с системной, без перезапуска
+    if (!ready || settings.theme !== 'auto') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => {
+      applyTheme('auto', settings.palette);
+      if (splashDone && startPhase !== 'show') applyStatusBarTheme('auto');
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [ready, settings.theme, settings.palette, splashDone, startPhase]);
 
   useEffect(() => {
     // Вид для планшета: в «авто» подбирается по размеру экрана — следим за поворотом
@@ -344,11 +422,15 @@ export default function App() {
     const onHide = () => {
       void getDb().then((db) => db.flush());
     };
-    document.addEventListener('visibilitychange', () => {
+    const onVisibility = () => {
       if (document.visibilityState === 'hidden') onHide();
-    });
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onHide);
-    return () => window.removeEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onHide);
+    };
   }, []);
 
   if (error) {
@@ -359,7 +441,25 @@ export default function App() {
           <div>
             <b>Не удалось открыть базу данных</b>
             <div className="small">{error}</div>
+            <div className="small">
+              Файл базы мы не трогали. Можно открыть «Обмен данными» и вернуть копию, импортировать
+              резервную копию файлом или начать с пустой базы.
+            </div>
           </div>
+        </div>
+        <div className="stack-sm">
+          <button
+            className="btn btn-primary"
+            onClick={() => {
+              window.location.hash = '#/data';
+              window.location.reload();
+            }}
+          >
+            Обмен данными и копия
+          </button>
+          <button className="btn" onClick={() => window.location.reload()}>
+            Попробовать снова
+          </button>
         </div>
       </div>
     );
@@ -392,30 +492,34 @@ export default function App() {
                 </div>
               </div>
             ) : null}
-            <Routes>
-              <Route path="/" element={<Home onCreate={() => setCreateOpen(true)} />} />
-              <Route path="/waybills" element={<Waybills />} />
-              <Route path="/waybills/:id" element={<WaybillDetail />} />
-              <Route path="/trips" element={<Trips />} />
-              <Route path="/trips/:id" element={<TripDetail />} />
-              <Route path="/refuelings" element={<Refuelings />} />
-              <Route path="/refuelings/:id" element={<RefuelDetail />} />
-              <Route path="/finance" element={<Finance />} />
-              <Route path="/finance/:id" element={<FinanceDetail />} />
-              <Route path="/vehicles" element={<Vehicles />} />
-              <Route path="/vehicles/:id" element={<VehicleDetail />} />
-              <Route path="/refs" element={<Refs />} />
-              <Route path="/data" element={<DataPage />} />
-              <Route path="/more" element={<MorePage />} />
-              <Route path="/search" element={<Search />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/yadisk" element={<YandexDisk />} />
-              <Route path="/update" element={<UpdatePage />} />
-              <Route path="/audit" element={<Audit />} />
-              <Route path="/assistant" element={<Assistant />} />
-              <Route path="/assistant/order" element={<OrderFromFiles />} />
-              <Route path="/assistant/pictures" element={<PictureFinder />} />
-            </Routes>
+            <ScrollMemory>
+              <ScreenBoundary>
+                <Routes>
+                  <Route path="/" element={<Home onCreate={() => setCreateOpen(true)} />} />
+                  <Route path="/waybills" element={<Waybills />} />
+                  <Route path="/waybills/:id" element={<WaybillDetail />} />
+                  <Route path="/trips" element={<Trips />} />
+                  <Route path="/trips/:id" element={<TripDetail />} />
+                  <Route path="/refuelings" element={<Refuelings />} />
+                  <Route path="/refuelings/:id" element={<RefuelDetail />} />
+                  <Route path="/finance" element={<Finance />} />
+                  <Route path="/finance/:id" element={<FinanceDetail />} />
+                  <Route path="/vehicles" element={<Vehicles />} />
+                  <Route path="/vehicles/:id" element={<VehicleDetail />} />
+                  <Route path="/refs" element={<Refs />} />
+                  <Route path="/data" element={<DataPage />} />
+                  <Route path="/more" element={<MorePage />} />
+                  <Route path="/search" element={<Search />} />
+                  <Route path="/settings" element={<SettingsPage />} />
+                  <Route path="/yadisk" element={<YandexDisk />} />
+                  <Route path="/update" element={<UpdatePage />} />
+                  <Route path="/audit" element={<Audit />} />
+                  <Route path="/assistant" element={<Assistant />} />
+                  <Route path="/assistant/order" element={<OrderFromFiles />} />
+                  <Route path="/assistant/pictures" element={<PictureFinder />} />
+                </Routes>
+              </ScreenBoundary>
+            </ScrollMemory>
             <BottomNav onCreate={() => setCreateOpen(true)} />
             <CreateSheet
               open={createOpen}

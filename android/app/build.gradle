@@ -9,9 +9,17 @@ if (keystoreFile.exists()) {
     keystoreProps.load(new FileInputStream(keystoreFile))
 }
 
-// Номер сборки и версия: в CI приходят из workflow, локально — запасные значения
-def buildCode = (System.getenv('AVTOBAZA_VERSION_CODE') ?: '2').toInteger()
-def buildName = System.getenv('AVTOBAZA_VERSION_NAME') ?: '1.0.2'
+// Номер сборки и версия: в CI приходят из workflow, локально — считаем сами.
+// Без переменных CI номер сборки берём по времени: 2 000 000 000 + минуты
+// от 1 января 2025 года. Так локальная сборка ставится поверх сборки из CI,
+// а не отказывается ставиться из-за «versionCode 2».
+def localBuildCode = {
+    def start = 1735689600000L // 2025-01-01T00:00:00Z
+    long minutes = (long) ((System.currentTimeMillis() - start) / 60000L)
+    return (int) (2_000_000_000L + minutes)
+}
+def buildCode = (System.getenv('AVTOBAZA_VERSION_CODE') ?: String.valueOf(localBuildCode())).toInteger()
+def buildName = System.getenv('AVTOBAZA_VERSION_NAME') ?: '1.0.0-local'
 
 android {
     namespace = "ru.avtobaza.app"

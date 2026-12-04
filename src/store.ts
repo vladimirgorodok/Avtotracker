@@ -4,7 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { create } from 'zustand';
 import { getSettings, setSetting } from './db/repo';
-import { DEFAULT_SETTINGS, type AppPalette, type AppSettings, type ViewMode } from './types';
+import { DEFAULT_SETTINGS, type AppPalette, type AppSettings, type AppTheme, type ViewMode } from './types';
 
 export interface Toast {
   id: number;
@@ -58,10 +58,31 @@ export const useApp = create<AppState>((set, get) => ({
   dismiss: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
 }));
 
+/**
+ * Тема «как в системе»: светлая или тёмная по настройке телефона. Значение
+ * пересчитывается на каждой смене системной темы, поэтому приложение не
+ * остаётся светлым в тёмное время суток.
+ */
+export function systemTheme(): 'light' | 'dark' {
+  try {
+    return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches
+      ? 'dark'
+      : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+/** Какую тему рисовать: выбранную вручную или системную */
+export function resolveTheme(theme: AppTheme): 'light' | 'dark' {
+  return theme === 'auto' ? systemTheme() : theme;
+}
+
 /** Применить тему и цветовую гамму к документу */
-export function applyTheme(theme: 'light' | 'dark', palette: AppPalette = 'navy') {
-  document.documentElement.dataset.theme = theme;
+export function applyTheme(theme: AppTheme, palette: AppPalette = 'navy') {
+  document.documentElement.dataset.theme = resolveTheme(theme);
   document.documentElement.dataset.palette = palette;
+  document.documentElement.dataset.themeMode = theme;
 }
 
 /**
@@ -95,8 +116,8 @@ export function applyViewMode(
 }
 
 /** Оформление значков в строке состояния под тему приложения */
-export function applyStatusBarTheme(theme: 'light' | 'dark') {
-  setStatusBarStyle(theme === 'dark' ? Style.Dark : Style.Light);
+export function applyStatusBarTheme(theme: AppTheme) {
+  setStatusBarStyle(resolveTheme(theme) === 'dark' ? Style.Dark : Style.Light);
 }
 
 /** Светлые значки — на время тёмной заставки */

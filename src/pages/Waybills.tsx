@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Avatar, Button, Card, defaultFilterMonth, Empty, MonthPicker, SearchBar, Badge, Icon } from '../ui/components';
 import { useApp } from '../store';
 import { refs, waybillRepo } from '../db/repo';
-import { summarizeWaybill } from '../lib/calc';
+import { summarizeWaybills } from '../lib/calc';
 import { fmtDate, fmtMoney, fmtNumber, monthKey, todayMonthKey, plural } from '../lib/format';
 import { SaveBadge } from '../ui/SaveBadge';
 
@@ -14,18 +14,22 @@ export default function Waybills() {
   const [month, setMonth] = useState<string>(() => defaultFilterMonth());
   const [search, setSearch] = useState('');
 
+  /** Сколько листов всего: пусто может быть из-за фильтра месяца, а не из-за данных */
+  const totalAll = useMemo(() => {
+    return waybillRepo.list().length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision]);
+
   const items = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return waybillRepo
-      .list()
-      .filter((wb) => {
-        if (month && monthKey(wb.date_out) !== month) return false;
-        if (!needle) return true;
-        const vehicle = refs.vehicle(wb.vehicle_id);
-        const hay = `${wb.name} ${wb.date_out} ${wb.number} ${vehicle?.name ?? ''} ${vehicle?.plate ?? ''}`;
-        return hay.toLowerCase().includes(needle);
-      })
-      .map((wb) => summarizeWaybill(wb));
+    const list = waybillRepo.list().filter((wb) => {
+      if (month && monthKey(wb.date_out) !== month) return false;
+      if (!needle) return true;
+      const vehicle = refs.vehicle(wb.vehicle_id);
+      const hay = `${wb.name} ${wb.date_out} ${wb.number} ${vehicle?.name ?? ''} ${vehicle?.plate ?? ''}`;
+      return hay.toLowerCase().includes(needle);
+    });
+    return summarizeWaybills(list);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision, month, search]);
 
@@ -53,7 +57,18 @@ export default function Waybills() {
 
         {items.length === 0 ? (
           <Card>
-            <Empty text="Путевых листов нет" />
+            {month && totalAll > 0 ? (
+              <Empty
+                text="За выбранный месяц путевых листов нет"
+                action={
+                  <Button variant="primary" icon="check" onClick={() => setMonth('')}>
+                    Показать все ({totalAll})
+                  </Button>
+                }
+              />
+            ) : (
+              <Empty text="Путевых листов нет" />
+            )}
           </Card>
         ) : (
           <div className="stack">

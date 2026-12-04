@@ -56,8 +56,31 @@ export function seedIfEmpty(): void {
   }
 }
 
-/** Пример данных для знакомства с приложением (вызывается вручную из настроек) */
-export function loadDemoData(): void {
+/**
+ * Есть ли уже какие-то данные: пример можно загружать только в пустую базу,
+ * иначе случайное нажатие засорит рабочую базу и уедет в облако.
+ */
+export function hasAnyData(): boolean {
+  return (
+    countRows('waybills') +
+      countRows('trips') +
+      countRows('refuelings') +
+      countRows('finance_ops') +
+      countRows('companies') +
+      countRows('places') +
+      countRows('vehicles') >
+    0
+  );
+}
+
+/**
+ * Пример данных для знакомства с приложением (вызывается вручную из настроек).
+ * В рабочую базу не пишется: только когда записей ещё нет.
+ */
+export function loadDemoData(): { ok: boolean; message: string } {
+  if (hasAnyData()) {
+    return { ok: false, message: 'В базе уже есть записи — пример не загружаем' };
+  }
   const db = dbSync();
   const today = new Date();
   const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -301,4 +324,5 @@ export function loadDemoData(): void {
       auto: 1,
     });
   });
+  return { ok: true, message: 'Пример данных загружен' };
 }

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar, Button, Card, defaultFilterMonth, Empty, Icon, MonthPicker, SearchBar, StatCard, StatGrid, Tabs } from '../ui/components';
 import { useApp } from '../store';
-import { financeRepo, refs, tripRepo } from '../db/repo';
+import { financeRepo, refs, tripRepo, waybillRepo } from '../db/repo';
 import { fmtDate, fmtMoney, plural, todayMonthKey } from '../lib/format';
 import { summarizeFinance } from '../lib/calc';
 import { FINANCE_KINDS } from '../types';
@@ -23,15 +23,36 @@ export default function Finance() {
       .filter((o) => (kind === 'all' ? true : o.kind === kind))
       .filter((o) => {
         if (!needle) return true;
+        // Ищем по тому, что видно в списке: сумма, дата, примечание, а также
+        // фирма/место перевозки и машина листа — по ним деньги и ищут
         const trip = o.trip_id ? tripRepo.get(o.trip_id) : null;
-        const wb = o.waybill_id ? refs.vehicle(null) : null;
-        void wb;
-        return `${o.note} ${o.amount} ${trip ? trip.amount : ''}`.toLowerCase().includes(needle);
+        const points = trip ? tripRepo.points(trip.id) : [];
+        const places = points
+          .map((p) => refs.place(p.place_id)?.name ?? '')
+          .join(' ');
+        const waybill = o.waybill_id ? waybillRepo.get(o.waybill_id) : null;
+        const vehicle = waybill ? refs.vehicle(waybill.vehicle_id) : null;
+        const hay = [
+          o.note,
+          o.amount,
+          o.date,
+          o.pay_month ?? '',
+          places,
+          vehicle?.name ?? '',
+          vehicle?.plate ?? '',
+        ].join(' ');
+        return hay.toLowerCase().includes(needle);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision, month, search, kind]);
 
   const totals = useMemo(() => summarizeFinance(month || null), [month, revision]);
+
+  /** Сколько операций всего: по нему видно, что пусто из-за фильтра месяца */
+  const totalAll = useMemo(() => {
+    return financeRepo.list().length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision]);
 
   return (
     <div className="page">
@@ -100,7 +121,18 @@ export default function Finance() {
 
         {ops.length === 0 ? (
           <Card>
-            <Empty text="Операций нет" />
+            {month && totalAll > 0 ? (
+              <Empty
+                text="За выбранный месяц операций нет"
+                action={
+                  <Button variant="primary" icon="check" onClick={() => setMonth('')}>
+                    Показать все ({totalAll})
+                  </Button>
+                }
+              />
+            ) : (
+              <Empty text="Операций нет" />
+            )}
           </Card>
         ) : (
           <div className="list">

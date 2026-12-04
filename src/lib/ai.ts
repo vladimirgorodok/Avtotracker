@@ -186,7 +186,7 @@ export function buildDataContext(): string {
 
   if (trips.length > 0) {
     out.push('Последние перевозки:');
-    for (const t of trips.slice(0, 8).map(summarizeTrip)) {
+    for (const t of trips.slice(0, 8).map((t) => summarizeTrip(t))) {
       out.push(
         `- ${fmtDate(t.dateLoad)} ${t.title}, точек ${t.pointsCount} (выполнено ${t.doneCount}), ` +
           `вес ${fmtNumber(t.totalWeight)} кг, начислено ${fmtMoney(t.amount, settings.currency)}, статус ${t.status}.`,

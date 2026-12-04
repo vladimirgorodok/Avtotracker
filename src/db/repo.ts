@@ -3,7 +3,7 @@
  * плюс типизированные выборки для экранов.
  */
 
-import { dbSync } from './index';
+import { dbSync, currentDataVersion } from './index';
 import type {
   BaseRow,
   CargoType,
@@ -22,6 +22,7 @@ import type {
   Waybill,
 } from '../types';
 import { DEFAULT_SETTINGS, type AppSettings } from '../types';
+import { monthKey } from '../lib/format';
 
 export function uid(): string {
   const c = globalThis.crypto as Crypto | undefined;
@@ -109,21 +110,32 @@ export function countRows(table: string, where = '1=1', params: (string | number
   return row ? Number(row.n) : 0;
 }
 
-/** Месяцы (ГГГГ-ММ), в которых есть данные — для фильтров по периоду */
+/**
+ * Месяцы (ГГГГ-ММ), в которых есть данные — для фильтров по периоду.
+ *
+ * Второй запрос — для дат-моментов времени: у них месяц считается по местным
+ * часам, иначе заправка «1 января 00:30» пропала бы из январского фильтра.
+ */
 export function usedMonths(): string[] {
   const rows = dbSync().all<{ m: string }>(
     `SELECT substr(date_out, 1, 7) AS m FROM waybills WHERE deleted = 0 AND length(date_out) >= 7
      UNION SELECT substr(date_in, 1, 7) FROM waybills WHERE deleted = 0 AND length(date_in) >= 7
      UNION SELECT substr(plan_date, 1, 7) FROM trip_points WHERE deleted = 0 AND length(plan_date) >= 7
      UNION SELECT substr(fact_date, 1, 7) FROM trip_points WHERE deleted = 0 AND length(fact_date) >= 7
-     UNION SELECT substr(date, 1, 7) FROM refuelings WHERE deleted = 0 AND length(date) >= 7
      UNION SELECT substr(date, 1, 7) FROM finance_ops WHERE deleted = 0 AND length(date) >= 7
-     UNION SELECT substr(pay_month, 1, 7) FROM finance_ops WHERE deleted = 0 AND length(pay_month) >= 7`,
+     UNION SELECT substr(pay_month, 1, 7) FROM finance_ops WHERE deleted = 0 AND length(pay_month) >= 7
+     UNION SELECT date FROM refuelings WHERE deleted = 0 AND length(date) >= 7
+     UNION SELECT date FROM finance_ops WHERE deleted = 0 AND length(date) >= 7`,
   );
-  return rows
-    .map((r) => r.m)
-    .filter((m) => /^\d{4}-\d{2}$/.test(m))
-    .sort((a, b) => b.localeCompare(a));
+  const months = new Set<string>();
+  for (const r of rows) {
+    const m = String(r.m ?? '');
+    if (!/^\d{4}-\d{2}/.test(m)) continue;
+    // Дата-момент времени: месяц по местным часам; дата без времени — как есть
+    const key = monthKey(m);
+    if (/^\d{4}-\d{2}$/.test(key)) months.add(key);
+  }
+  return [...months].sort((a, b) => b.localeCompare(a));
 }
 
 /** Сводка о базе для экрана обмена данными */
@@ -156,7 +168,14 @@ export function dbStats(): { total: number; schemaVersion: number; storage: stri
 
 /* ---------- Настройки ---------- */
 
+/**
+ * Настройки читаются постоянно (например, при расчёте суммы каждой перевозки),
+ * а меняются редко. Держим их в памяти до ближайшей записи в базу.
+ */
+let settingsCache: { version: number; value: AppSettings } | null = null;
+
 export function getSettings(): AppSettings {
+  if (settingsCache && settingsCache.version === currentDataVersion()) return settingsCache.value;
   const rows = dbSync().all<{ key: string; value: string }>(
     'SELECT key, value FROM settings WHERE deleted = 0',
   );
@@ -168,6 +187,7 @@ export function getSettings(): AppSettings {
       else (out as unknown as Record<string, unknown>)[r.key] = r.value;
     }
   }
+  settingsCache = { version: currentDataVersion(), value: out };
   return out;
 }
 
@@ -228,6 +248,42 @@ export function clearTable(table: string): void {
 
 /* ---------- Типизированные выборки ---------- */
 
+/**
+ * Справочники меняются редко, а читаются постоянно: список выбирает фирму у
+ * каждой точки маршрута. Держим справочники в памяти до ближайшей записи в базу
+ * (Db.run/tx зовут сброс) — так списки не зависят от числа записей.
+ */
+type RefTable = 'places' | 'companies' | 'cargo_types' | 'fuel_stations' | 'vehicles';
+const refCache = new Map<RefTable, { version: number; map: Map<Id, BaseRow> }>();
+
+function refIndex<T extends BaseRow>(table: RefTable): Map<Id, T> {
+  let entry = refCache.get(table);
+  if (entry && entry.version !== currentDataVersion()) {
+    entry = undefined;
+  }
+  if (!entry) {
+    const map = new Map<Id, BaseRow>();
+    for (const row of dbSync().all<Record<string, unknown>>(`SELECT * FROM ${table} WHERE deleted = 0`)) {
+      map.set(String(row.id), row as unknown as BaseRow);
+    }
+    entry = { version: currentDataVersion(), map };
+    refCache.set(table, entry);
+  }
+  return entry.map as Map<Id, T>;
+}
+
+function findRef<T extends BaseRow>(table: RefTable, id: Id | null): T | null {
+  if (!id) return null;
+  const map = refIndex<T>(table);
+  if (!map.has(id)) return null;
+  return map.get(id) ?? null;
+}
+
+/** Сбросить кэш справочников: после любой записи в базу он устарел */
+export function dropRefsCache(): void {
+  refCache.clear();
+}
+
 export const refs = {
   vehicles: (kind?: 'tractor' | 'trailer') =>
     kind
@@ -237,11 +293,11 @@ export const refs = {
   cargoTypes: () => listAll<CargoType>('cargo_types', 'name'),
   fuelStations: () => listAll<FuelStation>('fuel_stations', 'name'),
   places: () => listAll<Place>('places', 'name'),
-  place: (id: Id | null) => (id ? findById<Place>('places', id) : null),
-  company: (id: Id | null) => (id ? findById<Company>('companies', id) : null),
-  cargoType: (id: Id | null) => (id ? findById<CargoType>('cargo_types', id) : null),
-  station: (id: Id | null) => (id ? findById<FuelStation>('fuel_stations', id) : null),
-  vehicle: (id: Id | null) => (id ? findById<Vehicle>('vehicles', id) : null),
+  place: (id: Id | null) => findRef<Place>('places', id),
+  company: (id: Id | null) => findRef<Company>('companies', id),
+  cargoType: (id: Id | null) => findRef<CargoType>('cargo_types', id),
+  station: (id: Id | null) => findRef<FuelStation>('fuel_stations', id),
+  vehicle: (id: Id | null) => findRef<Vehicle>('vehicles', id),
 };
 
 export const waybillRepo = {

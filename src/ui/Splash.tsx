@@ -2,9 +2,9 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { applyStatusBarLightIcons } from '../store';
 
 /** Длительность заставки, мс */
-const DURATION = 3000;
+const DURATION = 1400;
 /** Длительность при включённом «уменьшении движения» */
-const DURATION_REDUCED = 1500;
+const DURATION_REDUCED = 700;
 
 function prefersReducedMotion(): boolean {
   try {
@@ -328,7 +328,9 @@ export function TruckMark() {
 }
 
 /**
- * Заставка на 3 секунды: фура выезжает по дороге, появляется название.
+ * Короткая заставка (1,4 с): фура выезжает по дороге, появляется название.
+ * Приложение открывают на секунды — смотреть три секунды анимации каждый раз
+ * водителю незачем.
  * Нажатие пропускает её, при «уменьшении движения» анимации выключаются.
  */
 export function Splash({ onDone }: { onDone: () => void }) {

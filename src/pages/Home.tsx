@@ -5,11 +5,14 @@ import {
   Badge,
   Button,
   Card,
-  Confirm,
+  DateInput,
   defaultFilterMonth,
   Empty,
+  Field,
   Icon,
+  Modal,
   MonthPicker,
+  NumberInput,
   SearchEntry,
   StatCard,
   StatGrid,
@@ -17,7 +20,7 @@ import {
 import { useApp } from '../store';
 import { financeRepo, refs, tripRepo, updateRow, waybillRepo } from '../db/repo';
 import { fmtDate, fmtMoney, fmtNumber, mapLink, monthKey, todayMonthKey, todayIso } from '../lib/format';
-import { sortTrips, summarizeTrip, summarizeWaybill } from '../lib/calc';
+import { sortTrips, summarizeTrips, summarizeWaybill } from '../lib/calc';
 import type { TripSummary } from '../lib/calc';
 import { closeShiftPreview, closeShiftToday, refreshTripStatus } from '../lib/actions';
 import type { TripPoint } from '../types';
@@ -30,12 +33,22 @@ export default function Home({ onCreate }: { onCreate: () => void }) {
   const touch = useApp((s) => s.touch);
   const notify = useApp((s) => s.notify);
   const [closeConfirm, setCloseConfirm] = useState(false);
+  /** Что запишем при закрытии смены: подсказку можно поправить прямо в окне */
+  const [closeForm, setCloseForm] = useState<{
+    dateIn: string | null;
+    odometerIn: number | null;
+    fuelIn: number | null;
+  } | null>(null);
   const [month, setMonth] = useState<string>(() => defaultFilterMonth());
 
   const data = useMemo(() => {
-    const openWaybill = waybillRepo.open()[0] ?? null;
+    // Открытых листов бывает несколько (забыли закрыть вчерашний, или в смену
+    // завели второй) — показываем их все, иначе один теряется из виду
+    const openWaybills = waybillRepo.open();
+    const openWaybill = openWaybills[0] ?? null;
     const lastWaybill = openWaybill ?? waybillRepo.list()[0] ?? null;
     const openSummary = openWaybill ? summarizeWaybill(openWaybill) : null;
+    const openSummaries = openWaybills.map((wb) => summarizeWaybill(wb));
 
     const financeOps = month ? financeRepo.byMonth(month) : financeRepo.list();
     const charged = financeOps.filter((o) => o.kind === 'charge').reduce((s, o) => s + o.amount, 0);
@@ -44,7 +57,7 @@ export default function Home({ onCreate }: { onCreate: () => void }) {
       .filter((o) => o.kind === 'payment')
       .reduce((s, o) => s + (Number(o.family) || 0), 0);
 
-    const trips = sortTrips(tripRepo.all().map(summarizeTrip));
+    const trips = sortTrips(summarizeTrips(tripRepo.all()));
     const current = trips.find((t) => !t.completed && t.nextPoint) ?? null;
     const filtered = trips.filter((t) => {
       if (!month) return true;
@@ -53,24 +66,48 @@ export default function Home({ onCreate }: { onCreate: () => void }) {
       return key === month;
     });
 
-    return { openWaybill, lastWaybill, openSummary, charged, paid, family, onHand: paid - family, trips: filtered, current };
+    return {
+      openWaybill,
+      openWaybills,
+      lastWaybill,
+      openSummary,
+      openSummaries,
+      charged,
+      paid,
+      family,
+      onHand: paid - family,
+      trips: filtered,
+      // Сколько перевозок всего: по нему видно, что пусто из-за фильтра месяца
+      totalTrips: trips.length,
+      current,
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision, month]);
 
-  /** Закрыть смену одним движением: дату, одометр и топливо подставляем сами */
+  /** Закрыть смену: дату, одометр и топливо подставляем сами, но их видно и можно поправить */
   function saveCloseShift() {
     const wb = data.openWaybill;
     if (!wb) return;
     setCloseConfirm(false);
-    const res = closeShiftToday(wb.id, settings);
+    const res = closeShiftToday(wb.id, settings, closeForm ?? undefined);
+    setCloseForm(null);
     touch();
     notify(res.message, res.ok ? 'ok' : 'err');
     if (res.ok && res.charged > 0) notify(`Начислено ${fmtMoney(res.charged, settings.currency)}`, 'ok');
     if (!res.ok) navigate(`/waybills/${wb.id}`);
   }
 
-  // Что именно запишем при закрытии смены — показываем это в вопросе
-  const closePreview = data.openWaybill ? closeShiftPreview(data.openWaybill.id) : null;
+  function askCloseShift() {
+    const wb = data.openWaybill;
+    if (!wb) return;
+    const preview = closeShiftPreview(wb.id);
+    setCloseForm(
+      preview
+        ? { dateIn: preview.dateIn, odometerIn: preview.odometerIn, fuelIn: preview.fuelIn }
+        : { dateIn: todayIso(), odometerIn: null, fuelIn: null },
+    );
+    setCloseConfirm(true);
+  }
 
   /** Закрыть точку «сегодня»; после последней точки открываем карточку поездки для начисления. */
   function completePoint(point: TripPoint, tripId: string) {
@@ -116,41 +153,57 @@ export default function Home({ onCreate }: { onCreate: () => void }) {
           />
         ) : null}
 
-        <Card
-          title="Автомобиль и смена"
-          actions={<Icon name="truck" />}
-          className="clickable"
+        {/* Машина — одной строкой: на главной важнее смена и следующая точка */}
+        <button
+          type="button"
+          className="veh-line clickable"
           onClick={() => navigate('/vehicles')}
         >
-          {vehicle ? (
-            <div className="stack-sm">
-              <div className="row">
-                <Avatar
-                  tone="brand"
-                  logo={vehicle.logo}
-                  icon={vehicle.kind === 'tractor' ? 'truck' : 'box'}
-                />
-                <div className="li-main">
-                  <div className="veh-name">{vehicle.name}</div>
-                  <div className="veh-plate">{vehicle.plate || 'Номер не указан'}</div>
-                </div>
-                <Badge>Тягач</Badge>
-              </div>
-              {trailer ? (
-                <div className="row">
-                  <Avatar tone="accent" logo={trailer.logo} icon="box" />
-                  <div className="li-main">
-                    <div className="veh-name">{trailer.name}</div>
-                    <div className="veh-plate">{trailer.plate || 'Номер не указан'}</div>
-                  </div>
-                  <Badge>Прицеп</Badge>
-                </div>
-              ) : null}
+          <Avatar
+            tone="brand"
+            logo={vehicle?.logo}
+            icon={vehicle?.kind === 'trailer' ? 'box' : 'truck'}
+          />
+          <span className="li-main">
+            <span className="li-title">
+              {vehicle ? vehicle.name : 'Автомобиль ещё не добавлен'}
+            </span>
+            <span className="li-sub">
+              {vehicle ? vehicle.plate || 'Номер не указан' : 'Добавьте машину в справочник'}
+              {trailer ? ` · прицеп ${trailer.plate || trailer.name}` : ''}
+            </span>
+          </span>
+          <Icon name="nav" size={16} />
+        </button>
+
+        {data.openSummaries.length > 1 ? (
+          <Card
+            title="Ещё открытые листы"
+            actions={<Badge tone="warn">{data.openSummaries.length - 1}</Badge>}
+          >
+            <div className="small muted">
+              Открыто несколько листов — закройте лишние, иначе смена и итоги считаются не по тому листу.
             </div>
-          ) : (
-            <div className="muted small">Автомобиль ещё не добавлен</div>
-          )}
-        </Card>
+            <div className="list">
+              {data.openSummaries.slice(1).map((s) => (
+                <button
+                  key={s.waybill.id}
+                  className="list-item"
+                  onClick={() => navigate(`/waybills/${s.waybill.id}`)}
+                >
+                  <Avatar tone="warn" icon="doc" />
+                  <span className="li-main">
+                    <span className="li-title">{fmtDate(s.waybill.date_out)} — открыт</span>
+                    <span className="li-sub">
+                      {s.vehicleTitle} · {s.tripsCount} перевозок
+                    </span>
+                  </span>
+                  <Icon name="nav" />
+                </button>
+              ))}
+            </div>
+          </Card>
+        ) : null}
 
         {data.openSummary ? (
           <Card
@@ -190,7 +243,7 @@ export default function Home({ onCreate }: { onCreate: () => void }) {
               aria-label="Закрыть смену"
               onClick={(e) => {
                 e.stopPropagation();
-                setCloseConfirm(true);
+                askCloseShift();
               }}
             >
               <Icon name="flag" size={22} />
@@ -202,6 +255,8 @@ export default function Home({ onCreate }: { onCreate: () => void }) {
           </Card>
         )}
 
+        {/* Три главных числа; «в семью» и «на руках» — в «Финансах», чтобы
+            главная не превращалась в таблицу */}
         <StatGrid>
           <StatCard
             label="Начислено"
@@ -218,20 +273,6 @@ export default function Home({ onCreate }: { onCreate: () => void }) {
             onClick={() => navigate('/finance')}
           />
           <StatCard
-            label="В семью"
-            tone="warn"
-            icon="family"
-            value={fmtMoney(data.family, settings.currency)}
-            onClick={() => navigate('/finance')}
-          />
-          <StatCard
-            label="На руках"
-            tone="ok"
-            icon="money"
-            value={fmtMoney(data.onHand, settings.currency)}
-            onClick={() => navigate('/finance')}
-          />
-          <StatCard
             label="Остаток"
             tone={data.charged - data.paid > 0 ? 'err' : 'ok'}
             icon="money"
@@ -239,13 +280,37 @@ export default function Home({ onCreate }: { onCreate: () => void }) {
             onClick={() => navigate('/finance')}
           />
         </StatGrid>
+        <div className="small muted home-money-note">
+          В семью {fmtMoney(data.family, settings.currency)} · на руках{' '}
+          {fmtMoney(data.onHand, settings.currency)}
+          {month ? ' · за выбранный месяц' : ' · за всё время'}
+          {' · '}
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => navigate('/finance')}
+          >
+            Все финансы
+          </button>
+        </div>
 
         <div className="section-title">
           Перевозки <span className="count">{data.trips.length}</span>
         </div>
         {data.trips.length === 0 ? (
           <Card>
-            <Empty text="Перевозок за выбранный период нет" />
+            {month && data.totalTrips > 0 ? (
+              <Empty
+                text="За выбранный месяц перевозок нет"
+                action={
+                  <Button variant="primary" icon="check" onClick={() => setMonth('')}>
+                    Показать все ({data.totalTrips})
+                  </Button>
+                }
+              />
+            ) : (
+              <Empty text="Перевозок пока нет" />
+            )}
           </Card>
         ) : (
           <div className="stack">
@@ -259,23 +324,46 @@ export default function Home({ onCreate }: { onCreate: () => void }) {
         )}
       </div>
 
-      <Confirm
+      <Modal
         open={closeConfirm}
         title="Закрыть смену?"
-        confirmLabel="Закрыть смену"
-        confirmVariant="success"
-        text={
-          closePreview
-            ? `Дата сдачи — ${fmtDate(closePreview.dateIn)}, одометр при сдаче — ${
-                closePreview.odometerIn === null ? 'не указан' : fmtNumber(closePreview.odometerIn)
-              } км. Пробег за лист — примерно 1 000 км на перевозку (${
-                data.openSummary?.tripsCount ?? 0
-              } в листе). Если цифры не сойдутся, откроем карточку листа.`
-            : 'Закрыть открытую смену?'
+        onClose={() => setCloseConfirm(false)}
+        footer={
+          <>
+            <Button onClick={() => setCloseConfirm(false)}>Отмена</Button>
+            <Button variant="success" icon="check" onClick={saveCloseShift}>
+              Закрыть смену
+            </Button>
+          </>
         }
-        onCancel={() => setCloseConfirm(false)}
-        onConfirm={saveCloseShift}
-      />
+      >
+        <div className="small muted">
+          Цифры подставлены по прошлой смене и перевозкам ({data.openSummary?.tripsCount ?? 0} в листе).
+          Если они не сходятся — поправьте здесь же, в базу уйдёт именно то, что видно.
+        </div>
+        <Field label="Дата сдачи" required>
+          <DateInput
+            value={closeForm?.dateIn ?? todayIso()}
+            onChange={(v) => setCloseForm((f) => (f ? { ...f, dateIn: v } : f))}
+          />
+        </Field>
+        <Field label="Одометр при сдаче, км" hint="Если поле пустое, запись закроется без одометра — лучше вписать">
+          <NumberInput
+            value={closeForm?.odometerIn ?? null}
+            onValue={(v) => setCloseForm((f) => (f ? { ...f, odometerIn: v } : f))}
+            steppers
+            step={10}
+          />
+        </Field>
+        <Field label="Топливо при сдаче, л">
+          <NumberInput
+            value={closeForm?.fuelIn ?? null}
+            onValue={(v) => setCloseForm((f) => (f ? { ...f, fuelIn: v } : f))}
+            steppers
+            step={10}
+          />
+        </Field>
+      </Modal>
     </div>
   );
 }

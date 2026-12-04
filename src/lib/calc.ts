@@ -1,7 +1,16 @@
 /** Расчёты по путевым листам, перевозкам и топливу. */
 
-import { financeRepo, refs, refuelRepo, tripRepo, vehicleRepo, waybillRepo } from '../db/repo';
-import type { AppSettings, Id, Trip, TripPoint, Waybill } from '../types';
+import { dbSync } from '../db';
+import {
+  financeRepo,
+  getSettings,
+  refs,
+  refuelRepo,
+  tripRepo,
+  vehicleRepo,
+  waybillRepo,
+} from '../db/repo';
+import type { AppSettings, Id, Place, Refueling, Trip, TripPoint, Waybill } from '../types';
 
 export interface TripSummary {
   trip: Trip;
@@ -14,6 +23,9 @@ export interface TripSummary {
   nextPoint: TripPoint | null;
   dateLoad: string | null;
   dateUnload: string | null;
+  /** Место погрузки и выгрузки целиком — чтобы карточке не искать его снова */
+  placeLoad: Place | null;
+  placeUnload: Place | null;
   placeLoadName: string;
   placeUnloadName: string;
   totalWeight: number;
@@ -31,21 +43,67 @@ export interface TripSummary {
   sortKey: string;
 }
 
-export function summarizeTrip(trip: Trip): TripSummary {
-  const points = tripRepo.points(trip.id);
+/**
+ * Данные, общие для пачки перевозок: точки по поездкам и отметки о начислениях.
+ * Без него summarizeTrip на каждую поездку делал бы 3–4 запроса, и список из
+ * сотни перевозок упирался бы в число записей, а не в работу экрана.
+ */
+export interface TripContext {
+  pointsByTrip: Map<Id, TripPoint[]>;
+  chargedTrips: Set<Id>;
+}
+
+export function buildTripContext(trips: Trip[]): TripContext {
+  const pointsByTrip = new Map<Id, TripPoint[]>();
+  const chargedTrips = new Set<Id>();
+  const ids = trips.map((t) => t.id);
+  if (ids.length === 0) return { pointsByTrip, chargedTrips };
+  // SQLite ограничивает число параметров: в списках бывает больше 900 перевозок,
+  // поэтому читаем пачками
+  const CHUNK = 500;
+  for (let start = 0; start < ids.length; start += CHUNK) {
+    const chunk = ids.slice(start, start + CHUNK);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const points = dbSync().all<Record<string, unknown>>(
+      `SELECT * FROM trip_points WHERE deleted = 0 AND trip_id IN (${placeholders})
+       ORDER BY seq, created_at`,
+      chunk,
+    );
+    for (const raw of points) {
+      const p = raw as unknown as TripPoint;
+      const list = pointsByTrip.get(p.trip_id);
+      if (list) list.push(p);
+      else pointsByTrip.set(p.trip_id, [p]);
+    }
+    const charges = dbSync().all<{ trip_id: string }>(
+      `SELECT trip_id FROM finance_ops WHERE deleted = 0 AND kind = 'charge' AND trip_id IN (${placeholders})`,
+      chunk,
+    );
+    for (const c of charges) if (c.trip_id) chargedTrips.add(c.trip_id);
+  }
+  return { pointsByTrip, chargedTrips };
+}
+
+/** Сводка по перевозке: без контекста читает её точки и начисления сама */
+export function summarizeTrip(trip: Trip, ctx: TripContext | null = null): TripSummary {
+  const points = ctx ? ctx.pointsByTrip.get(trip.id) ?? [] : tripRepo.points(trip.id);
   const loads = points.filter((p) => p.kind === 'load');
   const unloads = points.filter((p) => p.kind === 'unload');
   const firstLoad = loads[0] ?? null;
   const lastUnload = unloads[unloads.length - 1] ?? null;
-  const placeLoadName = refs.place(firstLoad?.place_id ?? null)?.name ?? '';
-  const placeUnloadName = refs.place(lastUnload?.place_id ?? null)?.name ?? '';
+  const placeLoad = refs.place(firstLoad?.place_id ?? null);
+  const placeUnload = refs.place(lastUnload?.place_id ?? null);
+  const placeLoadName = placeLoad?.name ?? '';
+  const placeUnloadName = placeUnload?.name ?? '';
   // Вес указывается у самой поездки; вес точек берём в расчёт только как запасной вариант.
   const totalWeight = trip.weight ?? (points.reduce((s, p) => s + (p.weight ?? 0), 0) || 0);
   const doneCount = points.filter((p) => p.status === 'done').length;
   const dateLoad = firstLoad?.fact_date ?? firstLoad?.plan_date ?? null;
   const dateUnload = lastUnload?.fact_date ?? lastUnload?.plan_date ?? null;
   const completed = trip.status !== 'planned';
-  const charged = financeRepo.byTrip(trip.id).some((o) => o.kind === 'charge');
+  const charged = ctx
+    ? ctx.chargedTrips.has(trip.id)
+    : financeRepo.byTrip(trip.id).some((o) => o.kind === 'charge');
 
   return {
     trip,
@@ -54,6 +112,8 @@ export function summarizeTrip(trip: Trip): TripSummary {
     unloads,
     firstLoad,
     lastUnload,
+    placeLoad,
+    placeUnload,
     nextPoint: points.find((p) => p.status !== 'done') ?? null,
     dateLoad,
     dateUnload,
@@ -62,7 +122,7 @@ export function summarizeTrip(trip: Trip): TripSummary {
     totalWeight,
     pointsCount: points.length,
     doneCount,
-    amount: trip.amount ?? 0,
+    amount: trip.amount ?? autoTripAmountSafe(points.length),
     progress: points.length === 0 ? 0 : doneCount / points.length,
     title: `${placeLoadName || '—'} → ${placeUnloadName || '—'}`,
     status: trip.status,
@@ -81,17 +141,55 @@ export function chargeNoteText(from: string, to: string): string {
   return where ? `${where} — начислено за перевозку` : 'Начислено за перевозку';
 }
 
-/** Порядок перевозок: сначала текущие (незаконченные), затем свежие по дате. */export function sortTrips(list: TripSummary[]): TripSummary[] {
+/** Порядок перевозок: сначала текущие (незаконченные), затем свежие по дате. */
+export function sortTrips(list: TripSummary[]): TripSummary[] {
   return [...list].sort((a, b) => {
     if (a.completed !== b.completed) return a.completed ? 1 : -1;
     return b.sortKey.localeCompare(a.sortKey);
   });
 }
 
+/** Сводка по пачке перевозок: точки и начисления читаются пачкой, а не по одной */
+export function summarizeTrips(trips: Trip[]): TripSummary[] {
+  const ctx = buildTripContext(trips);
+  return trips.map((t) => summarizeTrip(t, ctx));
+}
+
 /** Начисление за перевозку: базовая сумма плюс доплата за точки сверх базовых */
 export function autoTripAmount(settings: AppSettings, pointsCount: number): number {
   const extra = Math.max(0, pointsCount - settings.base_points);
   return settings.base_amount + extra * settings.extra_point_amount;
+}
+
+/**
+ * Действующая сумма перевозки. У новых перевозок `amount` пустой — сумма
+ * считается по точкам и меняется вместе с маршрутом. Значение, вписанное
+ * руками, главнее расчёта: его водитель указал сам.
+ */
+export function tripAmount(trip: Pick<Trip, 'amount' | 'id'>, pointsCount: number): number {
+  if (trip.amount !== null && trip.amount !== undefined) return trip.amount;
+  return autoTripAmountSafe(pointsCount);
+}
+
+function autoTripAmountSafe(pointsCount: number): number {
+  try {
+    return autoTripAmount(getSettings(), pointsCount);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Похоже ли, что сумму вписали руками: она не равна расчётной на текущее
+ * число точек. Тогда пересчёт по точкам её не трогает.
+ */
+export function amountIsManual(trip: Pick<Trip, 'amount' | 'id'>, pointsCount: number): boolean {
+  if (trip.amount === null || trip.amount === undefined) return false;
+  try {
+    return trip.amount !== autoTripAmount(getSettings(), pointsCount);
+  } catch {
+    return true;
+  }
 }
 
 export interface WaybillTotals {
@@ -105,7 +203,6 @@ export interface WaybillTotals {
   avgConsumption: number | null;
   normConsumption: number | null;
   charged: number;
-  paid: number;
   weight: number;
   errors: string[];
   warnings: string[];
@@ -114,9 +211,49 @@ export interface WaybillTotals {
   periodLabel: string;
 }
 
-export function summarizeWaybill(waybill: Waybill): WaybillTotals {
-  const trips = tripRepo.byWaybill(waybill.id).map(summarizeTrip);
-  const refuelings = refuelRepo.byWaybill(waybill.id);
+export interface WaybillContext {
+  tripsByWaybill: Map<Id, Trip[]>;
+  refuelsByWaybill: Map<Id, Refueling[]>;
+  tripCtx: TripContext;
+}
+
+/** Данные для пачки листов: перевозки и заправки читаются одним запросом */
+export function buildWaybillContext(): WaybillContext {
+  const trips = tripRepo.all();
+  const tripsByWaybill = new Map<Id, Trip[]>();
+  for (const t of trips) {
+    const list = tripsByWaybill.get(t.waybill_id);
+    if (list) list.push(t);
+    else tripsByWaybill.set(t.waybill_id, [t]);
+  }
+  const refuelsByWaybill = new Map<Id, Refueling[]>();
+  for (const r of refuelRepo.list()) {
+    if (!r.waybill_id) continue;
+    const list = refuelsByWaybill.get(r.waybill_id);
+    if (list) list.push(r);
+    else refuelsByWaybill.set(r.waybill_id, [r]);
+  }
+  return { tripsByWaybill, refuelsByWaybill, tripCtx: buildTripContext(trips) };
+}
+
+export function summarizeWaybills(list: Waybill[]): WaybillTotals[] {
+  const ctx = buildWaybillContext();
+  return list.map((wb) => summarizeWaybill(wb, undefined, ctx));
+}
+
+export function summarizeWaybill(
+  waybill: Waybill,
+  ctx?: TripContext,
+  waybillCtx?: WaybillContext,
+): WaybillTotals {
+  const wbTrips = waybillCtx
+    ? waybillCtx.tripsByWaybill.get(waybill.id) ?? []
+    : tripRepo.byWaybill(waybill.id);
+  const tripContext = waybillCtx ? waybillCtx.tripCtx : ctx;
+  const trips = wbTrips.map((t) => summarizeTrip(t, tripContext));
+  const refuelings = waybillCtx
+    ? waybillCtx.refuelsByWaybill.get(waybill.id) ?? []
+    : refuelRepo.byWaybill(waybill.id);
   const refueled = refuelings.reduce((s, r) => s + (r.volume ?? 0), 0);
   const vehicle = refs.vehicle(waybill.vehicle_id);
   const trailer = refs.vehicle(waybill.trailer_id);
@@ -140,10 +277,6 @@ export function summarizeWaybill(waybill: Waybill): WaybillTotals {
     vehicle?.fuel_norm && mileage !== null ? (mileage * vehicle.fuel_norm) / 100 : null;
 
   const charged = trips.reduce((s, t) => s + t.amount, 0);
-  const paid = financeRepo
-    .byMonth(waybill.date_out.slice(0, 7))
-    .filter((o) => o.kind === 'payment')
-    .reduce((s, o) => s + o.amount, 0);
   const weight = trips.reduce((s, t) => s + t.totalWeight, 0);
 
   const errors: string[] = [];
@@ -195,7 +328,6 @@ export function summarizeWaybill(waybill: Waybill): WaybillTotals {
     avgConsumption,
     normConsumption,
     charged,
-    paid,
     weight,
     errors,
     warnings,

@@ -89,6 +89,7 @@ export function StartScreen({ onDone }: { onDone: () => void }) {
   useEffect(() => {
     applyStatusBarLightIcons();
     return () => applyStatusBarTheme(useApp.getState().settings.theme);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

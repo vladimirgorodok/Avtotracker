@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Button,
@@ -38,30 +38,36 @@ export default function VehicleDetail() {
     end_date: null,
     note: '',
   });
+  /** Создание идёт один раз: строгий режим запускает эффект дважды */
+  const creating = useRef(id);
 
   useEffect(() => {
-    if (id === 'new') {
-      const newId = uid();
-      insertRow('vehicles', {
-        id: newId,
-        name: '',
-        plate: '',
-        kind: 'tractor',
-        brand: '',
-        model: '',
-        vin: '',
-        year: '',
-        fuel_norm: null,
-        note: '',
-        logo: '',
-        archived: 0,
-      });
-      touch();
-      setVehicleId(newId);
-      navigate(`/vehicles/${newId}`, { replace: true });
-    } else {
+    if (id !== 'new') {
       setVehicleId(id);
+      // Вернулись на существующую запись — при следующем «new» создаём заново
+      creating.current = id;
+      return;
     }
+    if (creating.current === 'new') return;
+    creating.current = 'new';
+    const newId = uid();
+    insertRow('vehicles', {
+      id: newId,
+      name: '',
+      plate: '',
+      kind: 'tractor',
+      brand: '',
+      model: '',
+      vin: '',
+      year: '',
+      fuel_norm: null,
+      note: '',
+      logo: '',
+      archived: 0,
+    });
+    touch();
+    setVehicleId(newId);
+    navigate(`/vehicles/${newId}`, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -114,6 +120,14 @@ export default function VehicleDetail() {
     reader.readAsDataURL(file);
   }
 
+  /** Правка поля сразу ложится в базу — не потеряется при закрытии карточки */
+  function patch(next: Partial<Vehicle>) {
+    if (!form) return;
+    setForm({ ...form, ...next });
+    updateRow('vehicles', form.id, next);
+    touch();
+  }
+
   function savePeriod() {
     const payload = {
       vehicle_id: vehicleId,
@@ -129,7 +143,7 @@ export default function VehicleDetail() {
 
   return (
     <Page
-      title="Изменить автомобиль"
+      title="Автомобиль"
       onBack={() => navigate(-1)}
       actions={
         <>
@@ -149,12 +163,12 @@ export default function VehicleDetail() {
         </div>
 
         <Field label="Автомобиль" required>
-          <TextInput value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <TextInput value={form.name} onChange={(e) => patch({ name: e.target.value })} />
         </Field>
         <Field label="Тип">
           <Select
             value={form.kind}
-            onChange={(v) => setForm({ ...form, kind: (v ?? 'tractor') as Vehicle['kind'] })}
+            onChange={(v) => patch({ kind: (v ?? 'tractor') as Vehicle['kind'] })}
             options={[
               { value: 'tractor', label: 'Тягач / основной' },
               { value: 'trailer', label: 'Прицеп' },
@@ -163,29 +177,29 @@ export default function VehicleDetail() {
           />
         </Field>
         <Field label="Госномер">
-          <TextInput value={form.plate} onChange={(e) => setForm({ ...form, plate: e.target.value })} />
+          <TextInput value={form.plate} onChange={(e) => patch({ plate: e.target.value })} />
         </Field>
         <Field label="Марка">
-          <TextInput value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} />
+          <TextInput value={form.brand} onChange={(e) => patch({ brand: e.target.value })} />
         </Field>
         <Field label="Модель">
-          <TextInput value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} />
+          <TextInput value={form.model} onChange={(e) => patch({ model: e.target.value })} />
         </Field>
         <Field label="VIN">
-          <TextInput value={form.vin} onChange={(e) => setForm({ ...form, vin: e.target.value })} />
+          <TextInput value={form.vin} onChange={(e) => patch({ vin: e.target.value })} />
         </Field>
         <Field label="Год">
-          <TextInput value={form.year} onChange={(e) => setForm({ ...form, year: e.target.value })} />
+          <TextInput value={form.year} onChange={(e) => patch({ year: e.target.value })} />
         </Field>
         <Field label="Норма расхода, л/100 км" hint="Нужна для контроля перерасхода топлива">
-          <NumberInput value={form.fuel_norm} onValue={(v) => setForm({ ...form, fuel_norm: v })} />
+          <NumberInput value={form.fuel_norm} onValue={(v) => patch({ fuel_norm: v })} />
         </Field>
         <Field label="Примечания">
           <textarea
             className="input"
             rows={3}
             value={form.note}
-            onChange={(e) => setForm({ ...form, note: e.target.value })}
+            onChange={(e) => patch({ note: e.target.value })}
           />
         </Field>
         <Field label="Логотип" hint="можно подобрать помощником по названию">

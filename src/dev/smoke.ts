@@ -3997,8 +3997,8 @@ async function main() {
     check('на Главной есть «Закрыть смену»', homeSource.includes('Закрыть смену'));
     check('закрытие смены — пиктограммой в карточке листа', homeSource.includes('className="shift-finish"'));
     check('у кнопки закрытия понятный знак-флажок', homeSource.includes('name="flag"'));
-    check('в карточке видно и прицеп со значком', homeSource.includes('Прицеп'));
-    check('показатель «На руках» на Главной', homeSource.includes('label="На руках"'));
+    check('на главной видно и прицеп', homeSource.includes('прицеп ${trailer.plate'));
+    check('показатель «На руках» на Главной', homeSource.includes('В семью') && homeSource.includes('onHand'));
     check('плашки ведут в финансы', homeSource.includes("onClick={() => navigate('/finance')}"));
 
     // Единый порядок периода: все списки стартуют одинаково — «текущий месяц или все»
@@ -4049,10 +4049,10 @@ async function main() {
     check('есть пиктограмма фуры', compSource.includes('truck: ('));
     check('есть фирменный знак Яндекс Диска', compSource.includes('yadisk: ('));
     const homeSource = readFileSync('src/pages/Home.tsx', 'utf8');
-    check('в карточке «Автомобиль и смена» фура, а не легковой', homeSource.includes('icon={vehicle.kind === \'tractor\' ? \'truck\' : \'box\'}'));
-    check('название автомобиля тише', homeSource.includes('veh-name'));
-    check('номер выделен заметнее', homeSource.includes('veh-plate'));
-    check('имя тише, номер заметнее — задано стилями', css.includes('.veh-name') && css.includes('.veh-plate'));
+    check('машина на главной — с пиктограммой фуры', homeSource.includes("icon={vehicle?.kind === 'trailer' ? 'box' : 'truck'}"));
+    check('машина на главной — одной строкой', homeSource.includes('veh-line'));
+    check('строка машины выделена стилем', css.includes('.veh-line'));
+    check('номер прицепа виден рядом', homeSource.includes('прицеп'));
 
     // Кнопка закрытия листа — в правом нижнем углу
     check('кнопка закрытия в углу карточки', css.includes('.wb-card .shift-finish') && css.includes('bottom: 14px'));
@@ -4185,6 +4185,305 @@ async function main() {
     check('знак GitHub виден в тёмной теме (залит цветом текста)', githubBlock.includes('fill="currentColor"'));
     const css = readFileSync('src/styles.css', 'utf8');
     check('блок каталога выделен стилем', css.includes('.trace-search'));
+  }
+
+  console.log('\n42. Деньги и даты: точки, местное время, месяц оплаты');
+  {
+    // Перенос старых записей: сохранённые в UTC даты-моменты времени должны
+    // попадать в правильный местный месяц при фильтре
+    const { monthKey } = await import('../lib/format');
+    const late = new Date(2026, 0, 1, 0, 30, 0);
+    const savedAsUtc = late.toISOString();
+    eq('старая UTC-запись: месяц по местным часам', monthKey(savedAsUtc), `${late.getFullYear()}-${String(late.getMonth() + 1).padStart(2, '0')}`);
+    const oldDate = '2026-12-31T21:30:00.000Z';
+    const d = new Date(oldDate);
+    eq(
+      'запись у полуночи не съезжает в декабрь',
+      monthKey(oldDate),
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
+    );
+  }
+
+  {
+    const { readFileSync } = await import('node:fs');
+    const { tripAmount, autoTripAmount: auto, amountIsManual } = await import('../lib/calc');
+    const { closeShiftToday, repeatTrip, lastRefuel, tripChargeAmount } = await import('../lib/actions');
+    const { buildTripContext } = await import('../lib/calc');
+    const settings = repo.getSettings();
+
+    // Новая перевозка без суммы считается по точкам, а не по базовой ставке
+    const wb = repo.insertRow('waybills', {
+      date_out: '2026-06-01',
+      odometer_out: 500000,
+      fuel_out: 100,
+      vehicle_id: null,
+      trailer_id: null,
+      status: 'open',
+      name: '2026-06-01 — открыт',
+    });
+    const trip = repo.insertRow('trips', {
+      waybill_id: wb,
+      cargo_type_id: null,
+      weight: null,
+      amount: null,
+      note: '',
+      status: 'planned',
+    });
+    for (let i = 1; i <= 4; i++) {
+      repo.insertRow('trip_points', {
+        trip_id: trip,
+        seq: i,
+        kind: i % 2 === 1 ? 'load' : 'unload',
+        place_id: null,
+        plan_date: '2026-06-01',
+        fact_date: '2026-06-01',
+        load_type: null,
+        cargo_type_id: null,
+        weight: null,
+        status: 'done',
+        note: '',
+      });
+    }
+    eq('4 точки — сумма по ставкам, а не базовая', tripChargeAmount(repo.tripRepo.get(trip)!, settings), auto(settings, 4));
+    eq('сумма из summarize тоже по точкам', summarizeTrip(repo.tripRepo.get(trip)!).amount, auto(settings, 4));
+    repo.updateRow('trips', trip, { amount: 20000 });
+    eq('ручная сумма главнее расчёта', tripChargeAmount(repo.tripRepo.get(trip)!, settings), 20000);
+    check('видно, что сумма вписана руками', amountIsManual(repo.tripRepo.get(trip)!, 4));
+    eq('tripAmount берёт ручную сумму', tripAmount(repo.tripRepo.get(trip)!, 4), 20000);
+
+    // Начисление закрытия листа тоже берёт расчёт по точкам
+    repo.updateRow('trips', trip, { amount: null, status: 'done' });
+    repo.updateRow('waybills', wb, { date_in: '2026-06-01', odometer_in: 501000, fuel_in: 90 });
+    const closed = closeWaybill(wb, settings);
+    eq('при закрытии начислено по точкам', closed.charged, auto(settings, 4));
+    eq('операция в финансах та же сумма', repo.financeRepo.byTrip(trip)[0]?.amount, auto(settings, 4));
+    repo.softDeleteWhere('finance_ops', 'trip_id = ?', [trip]);
+    repo.softDelete('trips', trip);
+
+    // Повтор поездки: те же точки, но пустые факты и новая запись
+    const again = repeatTrip(trip, settings);
+    check('повтор поездки создаёт новую запись', again !== null && again !== trip);
+    const copied = again ? repo.tripRepo.points(again) : [];
+    eq('у копии те же точки', copied.length, 4);
+    check('у копии нет фактических дат', copied.every((p) => p.fact_date === null));
+    check('копия не начислена', repo.tripRepo.get(again ?? '')?.status === 'planned');
+    eq('копия не несёт ручную сумму', repo.tripRepo.get(again ?? '')?.amount, null);
+    if (again) {
+      repo.softDeleteWhere('trip_points', 'trip_id = ?', [again]);
+      repo.softDelete('trips', again);
+    }
+
+    // Закрытие смены: поправка из окна главнее подсказки
+    repo.updateRow('waybills', wb, { status: 'open', date_in: null, odometer_in: null, fuel_in: null });
+    const editedClose = closeShiftToday(wb, settings, { dateIn: '2026-06-02', odometerIn: 500777, fuelIn: 42 });
+    eq('смена закрыта с поправкой', editedClose.ok, true);
+    const closedWb = repo.waybillRepo.get(wb)!;
+    eq('дата сдачи из окна', closedWb.date_in, '2026-06-02');
+    eq('одометр из окна', closedWb.odometer_in, 500777);
+    eq('топливо из окна', closedWb.fuel_in, 42);
+    repo.softDelete('waybills', wb);
+
+    // Быстрая заправка запоминает не только тип, но и АЗС
+    const stationId = repo.refs.fuelStations()[0].id;
+    repo.insertRow('refuelings', {
+      waybill_id: null,
+      date: nowLocalIso(),
+      volume: 10,
+      kind: 'station',
+      station_id: stationId,
+      note: '',
+    });
+    eq('последний источник — АЗС с названием', lastRefuel().stationId, stationId);
+
+    // Время хранится по местным часам, а не в UTC
+    repo.insertRow('refuelings', {
+      waybill_id: null,
+      date: nowLocalIso(),
+      volume: 11,
+      kind: 'barrel',
+      station_id: null,
+      note: '',
+    });
+    check('новые записи пишут пояс в дате', String(repo.refuelRepo.list()[0]?.date ?? '').includes('+') || String(repo.refuelRepo.list()[0]?.date ?? '').includes('-0'));
+    const compSource = readFileSync('src/ui/components.tsx', 'utf8');
+    check('поле даты-времени пишет местное время', compSource.includes('fromLocalInput'));
+
+    // Месяц записи считается по местным часам
+    const { monthKey } = await import('../lib/format');
+    eq('месяц по местным часам', monthKey('2026-01-01T00:30:00.000+03:00'), '2026-01');
+    eq('месяц записи без времени не сдвигается', monthKey('2026-01-15'), '2026-01');
+
+    // Пакетная сводка не читает точки по одной
+    const ctx = buildTripContext([]);
+    eq('пустой контекст — пустые точки', ctx.pointsByTrip.size, 0);
+
+    // Число запросов к базе не должно расти с числом перевозок: иначе список
+    // на сотнях записей упирается в количество SQL-вызовов
+    const { summarizeTrips } = await import('../lib/calc');
+    const manyTrips = Array.from({ length: 40 }, (_, i) => repo.insertRow('trips', {
+      waybill_id: '',
+      cargo_type_id: null,
+      weight: null,
+      amount: null,
+      note: '#замер' + i,
+      status: 'planned',
+    }));
+    for (const t of manyTrips) {
+      repo.insertRow('trip_points', {
+        trip_id: t, seq: 1, kind: 'load', place_id: null, plan_date: '2026-07-01',
+        fact_date: null, load_type: null, cargo_type_id: null, weight: null,
+        status: 'planned', note: '',
+      });
+    }
+    const originalAll = db.all.bind(db);
+    const originalOne = db.one.bind(db);
+    let queries = 0;
+    (db as unknown as { all: typeof db.all }).all = ((sql: string, params?: never[]) => {
+      queries++;
+      return originalAll(sql, params);
+    }) as typeof db.all;
+    (db as unknown as { one: typeof db.one }).one = ((sql: string, params?: never[]) => {
+      queries++;
+      return originalOne(sql, params);
+    }) as typeof db.one;
+    try {
+      const rows = repo.tripRepo.all().filter((t) => String(t.note).startsWith('#замер'));
+      queries = 0;
+      summarizeTrips(rows);
+      check('сводка пачки: запросов меньше, чем перевозок', queries < rows.length, `(${queries} на ${rows.length})`);
+    } finally {
+      (db as unknown as { all: typeof db.all }).all = originalAll;
+      (db as unknown as { one: typeof db.one }).one = originalOne;
+    }
+    for (const t of manyTrips) {
+      repo.softDeleteWhere('trip_points', 'trip_id = ?', [t]);
+      repo.softDelete('trips', t);
+    }
+  }
+
+  console.log('\n43. Надёжность экранов и настроек');
+  {
+    const { readFileSync } = await import('node:fs');
+    const appSource = readFileSync('src/App.tsx', 'utf8');
+    check('ошибка экрана перехватывается', appSource.includes('ScreenBoundary') && appSource.includes('<ErrorBoundary'));
+    const boundary = readFileSync('src/ui/ErrorBoundary.tsx', 'utf8');
+    check('на экране ошибки есть перезапуск', boundary.includes('Перезапустить'));
+    check('на экране ошибки есть сохранение базы', boundary.includes('Сохранить базу на устройстве'));
+
+    // Формы пишут правку сразу, а не только по кнопке «Сохранить»
+    const wbSource = readFileSync('src/pages/WaybillDetail.tsx', 'utf8');
+    check('лист сохраняет правку поля сразу', wbSource.includes('function patch(next: Partial<Waybill>)'));
+    const tripSource = readFileSync('src/pages/TripDetail.tsx', 'utf8');
+    check('поездка сохраняет правку поля сразу', tripSource.includes('function patch(next: Partial<Trip>)'));
+    const refuelSource = readFileSync('src/pages/RefuelDetail.tsx', 'utf8');
+    check('заправка сохраняет правку поля сразу', refuelSource.includes('function patch(next: Partial<Refueling>)'));
+    const vehicleSource = readFileSync('src/pages/VehicleDetail.tsx', 'utf8');
+    check('автомобиль сохраняет правку поля сразу', vehicleSource.includes('function patch(next: Partial<Vehicle>)'));
+
+    // Пример данных не пишется в рабочую базу
+    const seedSource = readFileSync('src/db/seed.ts', 'utf8');
+    check('пример данных проверяет, что база пуста', seedSource.includes('hasAnyData()'));
+    const seed = await import('../db/seed');
+    check('в рабочей базе пример не загружается', seed.hasAnyData());
+    const demo = seed.loadDemoData();
+    eq('пример отказался загружаться', demo.ok, false);
+    check('и объяснил почему', demo.message.includes('уже есть записи'));
+    const settingsSource = readFileSync('src/pages/Settings.tsx', 'utf8');
+    check('кнопка примера заблокирована при данных', settingsSource.includes('disabled={hasAnyData()}'));
+
+    // Сумма на главной подстраивается под месяц, но не раздувается
+    const homeSource = readFileSync('src/pages/Home.tsx', 'utf8');
+    check('на Главной три главных числа', homeSource.includes('label="Остаток"') && homeSource.includes('Все финансы'));
+    check('главная показывает все открытые листы', homeSource.includes('openSummaries'));
+    check('закрытие смены можно поправить в окне', homeSource.includes('Одометр при сдаче, км'));
+
+    // Тема «как в телефоне»
+    const { DEFAULT_SETTINGS } = await import('../types');
+    const settingsSource2 = readFileSync('src/pages/Settings.tsx', 'utf8');
+    check('есть тема «как в телефоне»', settingsSource2.includes("value: 'auto'"));
+    eq('тема по умолчанию осталась светлой', DEFAULT_SETTINGS.theme, 'light');
+
+    // Списки не пересчитывают аудит на каждую перерисовку
+    const moreSource = readFileSync('src/pages/More.tsx', 'utf8');
+    check('аудит для меню считается по версии данных', moreSource.includes('auditSummaryCached(revision)'));
+
+    // Поиск ждёт паузу в наборе, а не ищет на каждую букву
+    const searchSource = readFileSync('src/pages/Search.tsx', 'utf8');
+    check('поиск запускается после паузы', searchSource.includes('setTimeout') && searchSource.includes('settled'));
+
+    // Номерки локальной сборки ставятся поверх CI
+    const gradle = readFileSync('android/app/build.gradle', 'utf8');
+    check('локальный номер сборки не «2»', gradle.includes('localBuildCode'));
+
+    // Кнопки-значки называют себя для чтения с экрана
+    const compSource = readFileSync('src/ui/components.tsx', 'utf8');
+    check('у кнопки-значка есть подпись', compSource.includes('ICON_LABELS'));
+    // Масштабирование не запрещено
+    const indexSource = readFileSync('index.html', 'utf8');
+    check('масштаб страницы не запрещён', !indexSource.includes('maximum-scale'));
+
+    // Заставка короткая
+    const splashSource = readFileSync('src/ui/Splash.tsx', 'utf8');
+    check('заставка короче трёх секунд', splashSource.includes('const DURATION = 1400'));
+
+    // Пустой список из-за фильтра месяца объясняется, а не выглядит поломкой
+    for (const page of ['Home.tsx', 'Trips.tsx', 'Waybills.tsx', 'Finance.tsx', 'Refuelings.tsx']) {
+      const src = readFileSync(`src/pages/${page}`, 'utf8');
+      check(`пустой месяц объясняется на экране «${page}»`, src.includes('Показать все'));
+    }
+
+    // Кнопка «＋» не перекрывает кнопки карточки и низ страницы
+    check('на карточке записи кнопки «＋» нет', appSource.includes('inDetail ? null :'));
+    check('снизу страницы место под кнопкой «＋»', readFileSync('src/styles.css', 'utf8').includes('calc(var(--nav-h) + 92px)'));
+    check('заголовки карточек короткие', readFileSync('src/pages/TripDetail.tsx', 'utf8').includes('title="Поездка"'));
+    check(
+      'дев-режим: sql.js проходит предварительную сборку',
+      readFileSync('vite.config.ts', 'utf8').includes("include: ['sql.js']"),
+    );
+  }
+
+  console.log('\n44. Обмен: побеждает более свежая правка');
+  {
+    const settings = repo.getSettings();
+    const placeId = repo.insertRow('places', {
+      name: 'Место для обмена',
+      company_id: null,
+      address: '',
+      lat: null,
+      lon: null,
+      contact: '',
+      load_type: null,
+      cargo_type_id: null,
+      note: '',
+    });
+    const older = repo.refs.place(placeId)!;
+    // На «другом устройстве» правка была позже — она и должна победить
+    const newer = JSON.stringify({
+      app: 'avtobaza',
+      kind: 'cloud-data',
+      version: 1,
+      tables: {
+        places: [{ ...older, name: 'Новое с другого телефона', updated_at: '2099-01-01T00:00:00.000Z' }],
+      },
+    });
+    void settings;
+    const res = importJson(newer, true, true);
+    eq('свежая правка из облака применилась', repo.refs.place(placeId)?.name, 'Новое с другого телефона');
+    eq('и видна в отчёте', res.updated, 1);
+
+    // А старая правка из облака свою запись не затирает
+    const olderFile = JSON.stringify({
+      app: 'avtobaza',
+      kind: 'cloud-data',
+      version: 1,
+      tables: {
+        places: [{ ...older, name: 'Старое с другого телефона', updated_at: '2000-01-01T00:00:00.000Z' }],
+      },
+    });
+    const res2 = importJson(olderFile, true, true);
+    eq('старая правка запись не портит', repo.refs.place(placeId)?.name, 'Новое с другого телефона');
+    eq('старая правка пропущена', res2.updated, 0);
+    repo.softDelete('places', placeId);
   }
 
   console.log(`\nПроверок пройдено: ${passed}, ошибок: ${failed}`);

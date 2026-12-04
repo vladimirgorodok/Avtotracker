@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Badge,
@@ -19,7 +19,14 @@ import { PlacePicker } from '../ui/PlacePicker';
 import { useApp } from '../store';
 import { insertRow, refs, softDelete, tripRepo, uid, updateRow, waybillRepo } from '../db/repo';
 import { autoTripAmount, summarizeTrip } from '../lib/calc';
-import { chargeTrip, deleteTrip, renumberPoints, refreshTripStatus, unchargeTrip } from '../lib/actions';
+import {
+  chargeTrip,
+  deleteTrip,
+  renumberPoints,
+  refreshTripStatus,
+  repeatTrip,
+  unchargeTrip,
+} from '../lib/actions';
 import { fmtDate, fmtMoney, mapLink, addDays, todayIso } from '../lib/format';
 import { LOAD_TYPES, loadTypeLabel, type Id, type Place, type Trip, type TripPoint, type TripPointKind } from '../types';
 
@@ -39,26 +46,33 @@ export default function TripDetail() {
   const [pointCompany, setPointCompany] = useState<Id | null>(null);
   const [pointMore, setPointMore] = useState(false);
   const [pickerFor, setPickerFor] = useState<'draft' | null>(null);
+  /** Одна копия режима загрузки: смена id перезапускает эффект, а он не должен повторяться */
+  const creating = useRef(id);
 
   useEffect(() => {
-    if (id === 'new') {
-      const openWaybill = waybillRepo.open()[0] ?? waybillRepo.list()[0] ?? null;
-      const newId = uid();
-      insertRow('trips', {
-        id: newId,
-        waybill_id: openWaybill?.id ?? '',
-        cargo_type_id: null,
-        weight: null,
-        amount: settings.base_amount,
-        note: '',
-        status: 'planned',
-      });
-      touch();
-      setTripId(newId);
-      navigate(`/trips/${newId}`, { replace: true });
-    } else {
+    if (id !== 'new') {
       setTripId(id);
+      // Вернулись на существующую запись — при следующем «new» создаём заново
+      creating.current = id;
+      return;
     }
+    if (creating.current === 'new') return;
+    creating.current = 'new';
+    const openWaybill = waybillRepo.open()[0] ?? waybillRepo.list()[0] ?? null;
+    const newId = uid();
+    insertRow('trips', {
+      id: newId,
+      waybill_id: openWaybill?.id ?? '',
+      cargo_type_id: null,
+      weight: null,
+      // Сумма считается по точкам; ручная правка в карточке её заменит
+      amount: null,
+      note: '',
+      status: 'planned',
+    });
+    touch();
+    setTripId(newId);
+    navigate(`/trips/${newId}`, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -81,8 +95,12 @@ export default function TripDetail() {
   const waybills = waybillRepo.list();
   const cargoTypes = refs.cargoTypes();
 
-  function set<K extends keyof Trip>(key: K, value: Trip[K]) {
-    setForm((f) => (f ? { ...f, [key]: value } : f));
+  /** Поля карточки пишутся сразу: закрыть экран, не нажав «Сохранить», — не потерять правку */
+  function patch(next: Partial<Trip>) {
+    if (!form) return;
+    setForm({ ...form, ...next });
+    updateRow('trips', form.id, next);
+    touch();
   }
 
   function save() {
@@ -212,7 +230,7 @@ export default function TripDetail() {
 
   return (
     <Page
-      title="Изменить поездку"
+      title="Поездка"
       onBack={() => navigate(-1)}
       actions={
         <>
@@ -224,7 +242,7 @@ export default function TripDetail() {
         <Field label="Путевой лист" required>
           <Select
             value={form.waybill_id || null}
-            onChange={(v) => set('waybill_id', v ?? '')}
+            onChange={(v) => patch({ waybill_id: v ?? '' })}
             options={waybills.map((w) => ({
               value: w.id,
               label: `${fmtDate(w.date_out)} — ${w.date_in ? fmtDate(w.date_in) : 'открыт'}`,
@@ -241,7 +259,7 @@ export default function TripDetail() {
           <div className="row">
             <Select
               value={form.cargo_type_id}
-              onChange={(v) => set('cargo_type_id', v)}
+              onChange={(v) => patch({ cargo_type_id: v })}
               options={cargoTypes.map((c) => ({ value: c.id, label: c.name, logo: c.icon }))}
               placeholder="Не выбран"
               className=""
@@ -250,17 +268,41 @@ export default function TripDetail() {
           </div>
         </Field>
         <Field label="Вес, кг">
-          <NumberInput value={form.weight} onValue={(v) => set('weight', v)} />
+          <NumberInput value={form.weight} onValue={(v) => patch({ weight: v })} />
         </Field>
-        <Field label="Начисление" required hint={`Автоматически по точкам: ${fmtMoney(autoAmount, settings.currency)}`}>
-          <NumberInput value={form.amount} onValue={(v) => set('amount', v)} steppers step={500} />
+        <Field
+          label="Начисление"
+          required
+          hint={
+            form.amount === null
+              ? `Считается по точкам: ${fmtMoney(autoAmount, settings.currency)}`
+              : form.amount === autoAmount
+                ? `Совпадает с расчётом по точкам: ${fmtMoney(autoAmount, settings.currency)}`
+                : `Вписано руками · по точкам было бы ${fmtMoney(autoAmount, settings.currency)}`
+          }
+        >
+          <div className="row">
+            <NumberInput
+              value={form.amount ?? autoAmount}
+              onValue={(v) => patch({ amount: v })}
+              steppers
+              step={500}
+            />
+            {form.amount !== null && form.amount !== autoAmount ? (
+              <Button
+                icon="refresh"
+                title="Вернуть расчёт по точкам"
+                onClick={() => patch({ amount: null })}
+              />
+            ) : null}
+          </div>
         </Field>
         <Field label="Примечания">
           <textarea
             className="input"
             rows={3}
             value={form.note}
-            onChange={(e) => set('note', e.target.value)}
+            onChange={(e) => patch({ note: e.target.value })}
           />
         </Field>
       </Card>
@@ -268,6 +310,21 @@ export default function TripDetail() {
       <div className="form-actions">
         <Button variant="primary" block icon="check" onClick={save}>
           Сохранить
+        </Button>
+
+        <Button
+          block
+          icon="copy"
+          title="Новая поездка с тем же маршрутом и грузом"
+          onClick={() => {
+            const copy = repeatTrip(form!.id, settings);
+            if (!copy) return;
+            touch();
+            notify('Поездка повторена — проверьте даты', 'ok');
+            navigate(`/trips/${copy}`);
+          }}
+        >
+          Повторить поездку
         </Button>
 
         {form.status === 'charged' ? (
@@ -295,7 +352,7 @@ export default function TripDetail() {
                 weight: form!.weight,
                 note: form!.note,
               });
-              chargeTrip(form!.id, settings, form!.amount ?? autoAmount);
+              chargeTrip(form!.id, settings);
               touch();
               notify(`Начислено ${fmtMoney(form!.amount ?? autoAmount, settings.currency)}`, 'ok');
             }}

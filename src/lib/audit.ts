@@ -1014,6 +1014,19 @@ export function auditSummary(): string {
   return parts.join(', ');
 }
 
+/**
+ * Та же подпись, но посчитанная один раз на версию данных: экран «Ещё»
+ * перерисовывается после каждой правки, а полный аудит — это скан всех таблиц.
+ */
+let summaryCache: { revision: number; text: string } | null = null;
+
+export function auditSummaryCached(revision: number): string {
+  if (!summaryCache || summaryCache.revision !== revision) {
+    summaryCache = { revision, text: auditSummary() };
+  }
+  return summaryCache.text;
+}
+
 /** Короткий рассказ о находках — его видит помощник */
 export function auditText(limit = 8): string {
   const list = audit();

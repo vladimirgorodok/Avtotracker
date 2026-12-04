@@ -14,6 +14,9 @@ export interface SelectOption<T extends string> {
 /** С какого числа записей в списке выбора появляется поиск по набору букв */
 export const SELECT_SEARCH_FROM = 6;
 
+/** С какого числа записей длинный список на телефоне открывается листом снизу */
+export const SELECT_SHEET_FROM = 12;
+
 /** Отбор записей списка по набранным буквам: ищем и в названии, и в подсказке */
 export function filterOptions<T extends string>(
   options: SelectOption<T>[],

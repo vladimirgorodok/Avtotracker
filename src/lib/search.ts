@@ -115,7 +115,7 @@ function waybillHits(needle: string): SearchHit[] {
 function tripHits(needle: string): SearchHit[] {
   return tripRepo
     .all()
-    .map(summarizeTrip)
+    .map((t) => summarizeTrip(t))
     .filter((t) => {
       const cargo = refs.cargoType(t.trip.cargo_type_id)?.name ?? '';
       const places = t.points

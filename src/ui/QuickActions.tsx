@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { Button, Modal, NumberInput, TextInput } from './components';
 import { useApp } from '../store';
 import { updateRow, waybillRepo } from '../db/repo';
-import { lastRefuelKind, quickPayment, quickRefuel } from '../lib/actions';
+import { lastRefuel, quickPayment, quickRefuel } from '../lib/actions';
 import { fmtMoney, fmtNumber } from '../lib/format';
 
 /** Быстрая заправка: только литры, остальное подставляем — источник как в прошлый раз */
@@ -25,7 +25,8 @@ export function QuickRefuelModal({ open, onClose }: { open: boolean; onClose: ()
       return;
     }
     const wbId = waybillRepo.open()[0]?.id ?? null;
-    quickRefuel(wbId, v, lastRefuelKind());
+    const last = lastRefuel();
+    quickRefuel(wbId, v, last.kind, last.stationId);
     touch();
     setVolume(null);
     onClose();

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Badge,
@@ -37,38 +37,57 @@ export default function WaybillDetail() {
   const [form, setForm] = useState<Waybill | null>(null);
   const [showExtra, setShowExtra] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Создание листа идёт один раз: строгий режим запускает эффект дважды */
+  const creating = useRef(id);
+  /** Лист на сегодня уже есть — спрашиваем, открыть его или завести второй */
+  const [twin, setTwin] = useState<string | null>(null);
+
+  function createWaybill(force = false) {
+    const pre = autoFillForNewWaybill(settings.last_vehicle_id || null);
+    const today = todayIso();
+    if (!force) {
+      const same = sameWaybill({ date_out: today, status: 'open', vehicle_id: pre.vehicle_id, date_in: null });
+      if (same) {
+        setTwin(same.id);
+        return;
+      }
+    }
+    const newId = uid();
+    insertRow('waybills', {
+      id: newId,
+      number: '',
+      name: `${today} — открыт`,
+      date_out: today,
+      odometer_out: pre.odometer_out,
+      fuel_out: pre.fuel_out,
+      vehicle_id: pre.vehicle_id,
+      trailer_id: pre.trailer_id,
+      status: 'open',
+    });
+    touch();
+    setTwin(null);
+    setWaybillId(newId);
+    navigate(`/waybills/${newId}`, { replace: true });
+  }
 
   // создание нового листа по маршруту /waybills/new
   useEffect(() => {
-    if (id === 'new') {
-      const pre = autoFillForNewWaybill(settings.last_vehicle_id || null);
-      const today = todayIso();
-      // Лист на этот день уже открыт — открываем его, а не заводим второй
-      const twin = sameWaybill({ date_out: today, status: 'open', vehicle_id: pre.vehicle_id, date_in: null });
-      if (twin) {
-        notify('Путевой лист на сегодня уже открыт', 'info');
-        setWaybillId(twin.id);
-        navigate(`/waybills/${twin.id}`, { replace: true });
-        return;
-      }
-      const newId = uid();
-      insertRow('waybills', {
-        id: newId,
-        number: '',
-        name: `${today} — открыт`,
-        date_out: today,
-        odometer_out: pre.odometer_out,
-        fuel_out: pre.fuel_out,
-        vehicle_id: pre.vehicle_id,
-        trailer_id: pre.trailer_id,
-        status: 'open',
-      });
-      touch();
-      setWaybillId(newId);
-      navigate(`/waybills/${newId}`, { replace: true });
-    } else {
+    if (id !== 'new') {
       setWaybillId(id);
+      // Вернулись на существующую запись — при следующем «new» создаём заново
+      creating.current = id;
+      return;
     }
+    if (creating.current === 'new') return;
+    creating.current = 'new';
+    const pre = autoFillForNewWaybill(settings.last_vehicle_id || null);
+    const today = todayIso();
+    const same = sameWaybill({ date_out: today, status: 'open', vehicle_id: pre.vehicle_id, date_in: null });
+    if (same) {
+      setTwin(same.id);
+      return;
+    }
+    createWaybill(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -80,10 +99,29 @@ export default function WaybillDetail() {
 
   const summary = useMemo(() => (row ? summarizeWaybill(row) : null), [row, revision]);
 
+  const twinDialog = (
+    <Confirm
+      open={twin !== null}
+      title="Лист на сегодня уже открыт"
+      confirmLabel="Завести второй лист"
+      cancelLabel="Открыть существующий"
+      confirmVariant="primary"
+      text="На этот день и эту машину уже есть открытый лист. Можно открыть его — или завести второй, если смена не одна за сутки."
+      onCancel={() => {
+        const id = twin;
+        setTwin(null);
+        if (id) navigate(`/waybills/${id}`, { replace: true });
+        else navigate('/waybills');
+      }}
+      onConfirm={() => createWaybill(true)}
+    />
+  );
+
   if (!form || !summary) {
     return (
       <Page title="Путевой лист" onBack={() => navigate(-1)}>
-        <Empty text="Путевой лист не найден" />
+        {twin === null ? <Empty text="Путевой лист не найден" /> : null}
+        {twinDialog}
       </Page>
     );
   }
@@ -91,8 +129,15 @@ export default function WaybillDetail() {
   const vehicles = refs.vehicles('tractor');
   const trailers = refs.vehicles('trailer');
 
-  function set<K extends keyof Waybill>(key: K, value: Waybill[K]) {
-    setForm((f) => (f ? { ...f, [key]: value } : f));
+  /**
+   * Правка поля сразу ложится в базу: закрыть карточку, не нажав «Сохранить»,
+   * больше не значит потерять введённый одометр или топливо.
+   */
+  function patch(next: Partial<Waybill>) {
+    if (!form) return;
+    setForm({ ...form, ...next });
+    updateRow('waybills', form.id, next);
+    touch();
   }
 
   function save() {
@@ -153,7 +198,8 @@ export default function WaybillDetail() {
       waybill_id: form!.id,
       cargo_type_id: null,
       weight: null,
-      amount: settings.base_amount,
+      // Сумма считается по точкам; ручная правка в карточке её заменит
+      amount: null,
       note: '',
       status: 'planned',
     });
@@ -197,7 +243,7 @@ export default function WaybillDetail() {
 
   return (
     <Page
-      title="Изменить путевой лист"
+      title="Путевой лист"
       onBack={() => navigate(-1)}
       actions={
         <>
@@ -238,12 +284,12 @@ export default function WaybillDetail() {
 
       <Card title="Основное">
         <Field label="Дата выезда" required>
-          <DateInput value={form.date_out} onChange={(v) => set('date_out', v ?? todayIso())} />
+          <DateInput value={form.date_out} onChange={(v) => patch({ date_out: v ?? todayIso() })} />
         </Field>
         <Field label="Тягач / основной автомобиль" required>
           <Select
             value={form.vehicle_id}
-            onChange={(v) => set('vehicle_id', v)}
+            onChange={(v) => patch({ vehicle_id: v })}
             options={vehicles.map((v) => ({
               value: v.id,
               label: v.plate ? `${v.name} · ${v.plate}` : v.name,
@@ -253,10 +299,10 @@ export default function WaybillDetail() {
           />
         </Field>
         <Field label="Одометр при выезде, км">
-          <NumberInput value={form.odometer_out} onValue={(v) => set('odometer_out', v)} />
+          <NumberInput value={form.odometer_out} onValue={(v) => patch({ odometer_out: v })} />
         </Field>
         <Field label="Топливо при выезде, л">
-          <NumberInput value={form.fuel_out} onValue={(v) => set('fuel_out', v)} />
+          <NumberInput value={form.fuel_out} onValue={(v) => patch({ fuel_out: v })} />
         </Field>
       </Card>
 
@@ -267,12 +313,12 @@ export default function WaybillDetail() {
         {showExtra ? (
           <>
             <Field label="Дата сдачи">
-              <DateInput value={form.date_in} onChange={(v) => set('date_in', v)} />
+              <DateInput value={form.date_in} onChange={(v) => patch({ date_in: v })} />
             </Field>
             <Field label="Прицеп">
               <Select
                 value={form.trailer_id}
-                onChange={(v) => set('trailer_id', v)}
+                onChange={(v) => patch({ trailer_id: v })}
                 options={trailers.map((v) => ({
                   value: v.id,
                   label: v.plate ? `${v.name} · ${v.plate}` : v.name,
@@ -282,23 +328,23 @@ export default function WaybillDetail() {
               />
             </Field>
             <Field label="Одометр при сдаче, км">
-              <NumberInput value={form.odometer_in} onValue={(v) => set('odometer_in', v)} />
+              <NumberInput value={form.odometer_in} onValue={(v) => patch({ odometer_in: v })} />
             </Field>
             <Field label="Топливо при сдаче, л">
-              <NumberInput value={form.fuel_in} onValue={(v) => set('fuel_in', v)} />
+              <NumberInput value={form.fuel_in} onValue={(v) => patch({ fuel_in: v })} />
             </Field>
             <Field label="Название">
-              <TextInput value={form.name} onChange={(e) => set('name', e.target.value)} />
+              <TextInput value={form.name} onChange={(e) => patch({ name: e.target.value })} />
             </Field>
             <Field label="Номер листа">
-              <TextInput value={form.number} onChange={(e) => set('number', e.target.value)} />
+              <TextInput value={form.number} onChange={(e) => patch({ number: e.target.value })} />
             </Field>
             <Field label="Примечания">
               <textarea
                 className="input"
                 rows={3}
                 value={form.note}
-                onChange={(e) => set('note', e.target.value)}
+                onChange={(e) => patch({ note: e.target.value })}
               />
             </Field>
           </>
@@ -437,6 +483,7 @@ export default function WaybillDetail() {
           navigate('/waybills');
         }}
       />
+      {twinDialog}
     </Page>
   );
 }

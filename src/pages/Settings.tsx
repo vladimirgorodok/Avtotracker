@@ -5,11 +5,11 @@ import { Button, Card, Field, Icon, NumberInput, Page, Select, TextInput } from 
 import { applyTheme, applyViewMode, useApp } from '../store';
 import { dbStats } from '../db/repo';
 import { AiSettings } from '../ui/AiSettings';
-import { loadDemoData } from '../db/seed';
+import { hasAnyData, loadDemoData } from '../db/seed';
 import { getDb } from '../db';
 import { applySettingsFile, exportSettingsFile } from '../lib/backup';
 import { fileToText, pickFile } from '../db/storage';
-import type { AppPalette, ViewMode } from '../types';
+import type { AppPalette, AppTheme, ViewMode } from '../types';
 
 export default function SettingsPage() {
   const navigate = useNavigate();
@@ -78,15 +78,16 @@ export default function SettingsPage() {
       </Card>
 
       <Card title="Отображение" actions={<Icon name="settings" />}>
-        <Field label="Тема">
+        <Field label="Тема" hint="«Как в телефоне» переключается сама вместе с системной темой">
           <Select
             value={settings.theme}
             onChange={(v) => {
-              const theme = (v ?? 'light') as 'light' | 'dark';
+              const theme = (v ?? 'light') as AppTheme;
               saveSetting('theme', theme);
               applyTheme(theme, settings.palette);
             }}
             options={[
+              { value: 'auto', label: 'Как в телефоне' },
               { value: 'light', label: 'Светлая' },
               { value: 'dark', label: 'Тёмная' },
             ]}
@@ -223,15 +224,23 @@ export default function SettingsPage() {
         </div>
         <Button
           icon="plus"
+          disabled={hasAnyData()}
+          title={hasAnyData() ? 'Пример доступен только в пустой базе' : undefined}
           onClick={() => {
-            loadDemoData();
+            const res = loadDemoData();
             touch();
             void getDb().then((db) => db.flush());
-            notify('Пример данных загружен', 'ok');
+            notify(res.message, res.ok ? 'ok' : 'info');
           }}
         >
           Загрузить пример данных
         </Button>
+        {hasAnyData() ? (
+          <div className="field-hint">
+            Пример загружается только в пустую базу: в рабочей он бы смешался с настоящими записями.
+            Нужен пример — начните с чистой копии в «Обмене данными».
+          </div>
+        ) : null}
         <Button icon="share" onClick={() => navigate('/data')}>
           Экспорт и импорт
         </Button>

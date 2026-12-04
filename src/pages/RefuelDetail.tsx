@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Button,
@@ -28,26 +28,32 @@ export default function RefuelDetail() {
   const [refuelId, setRefuelId] = useState(id);
   const [form, setForm] = useState<Refueling | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const creating = useRef(id);
 
   useEffect(() => {
-    if (id === 'new') {
-      const openWaybill = waybillRepo.open()[0] ?? waybillRepo.list()[0] ?? null;
-      const newId = uid();
-      insertRow('refuelings', {
-        id: newId,
-        waybill_id: openWaybill?.id ?? '',
-        date: nowLocalIso(),
-        volume: 0,
-        kind: 'barrel',
-        station_id: null,
-        note: '',
-      });
-      touch();
-      setRefuelId(newId);
-      navigate(`/refuelings/${newId}`, { replace: true });
-    } else {
+    if (id !== 'new') {
       setRefuelId(id);
+      // Вернулись на существующую запись — при следующем «new» создаём заново
+      creating.current = id;
+      return;
     }
+    if (creating.current === 'new') return;
+    creating.current = 'new';
+    const openWaybill = waybillRepo.open()[0] ?? waybillRepo.list()[0] ?? null;
+    const newId = uid();
+    insertRow('refuelings', {
+      id: newId,
+      waybill_id: openWaybill?.id ?? '',
+      // Дата и время по местным часам: заправка после полуночи не уедет во вчера
+      date: nowLocalIso(),
+      volume: 0,
+      kind: 'barrel',
+      station_id: null,
+      note: '',
+    });
+    touch();
+    setRefuelId(newId);
+    navigate(`/refuelings/${newId}`, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -67,6 +73,14 @@ export default function RefuelDetail() {
   const waybills = waybillRepo.list();
   const stations = refs.fuelStations();
 
+  /** Правка поля сразу ложится в базу — закрыть карточку и не потерять ввод */
+  function patch(next: Partial<Refueling>) {
+    if (!form) return;
+    setForm({ ...form, ...next });
+    updateRow('refuelings', form.id, next);
+    touch();
+  }
+
   function save() {
     if (!form) return;
     updateRow('refuelings', form.id, {
@@ -84,7 +98,7 @@ export default function RefuelDetail() {
 
   return (
     <Page
-      title="Изменить заправку"
+      title="Заправка"
       onBack={() => navigate(-1)}
       actions={
         <>
@@ -96,7 +110,7 @@ export default function RefuelDetail() {
         <Field label="Путевой лист">
           <Select
             value={form.waybill_id || null}
-            onChange={(v) => setForm({ ...form, waybill_id: v ?? '' })}
+            onChange={(v) => patch({ waybill_id: v ?? '' })}
             options={waybills.map((w) => ({
               value: w.id,
               label: `${fmtDate(w.date_out)} — ${w.date_in ? fmtDate(w.date_in) : 'открыт'}`,
@@ -105,16 +119,16 @@ export default function RefuelDetail() {
           />
         </Field>
         <Field label="Дата и время" required>
-          <DateTimeInput value={form.date} onChange={(v) => setForm({ ...form, date: v ?? nowLocalIso() })} />
+          <DateTimeInput value={form.date} onChange={(v) => patch({ date: v ?? nowLocalIso() })} />
         </Field>
         <Field label="Объём, л" required>
-          <NumberInput value={form.volume} onValue={(v) => setForm({ ...form, volume: v ?? 0 })} steppers step={10} />
+          <NumberInput value={form.volume} onValue={(v) => patch({ volume: v ?? 0 })} steppers step={10} />
         </Field>
         <Field label="Источник топлива" required>
           <Select
             value={form.kind}
             onChange={(v) =>
-              setForm({ ...form, kind: (v ?? 'barrel') as Refueling['kind'], station_id: v === 'barrel' ? null : form.station_id })
+              patch({ kind: (v ?? 'barrel') as Refueling['kind'], station_id: v === 'barrel' ? null : form.station_id })
             }
             options={REFUEL_KINDS}
             placeholder="Бочка"
@@ -124,14 +138,14 @@ export default function RefuelDetail() {
           <Field label="АЗС">
             <Select
               value={form.station_id}
-              onChange={(v) => setForm({ ...form, station_id: v })}
+              onChange={(v) => patch({ station_id: v })}
               options={stations.map((s) => ({ value: s.id, label: s.name, logo: s.logo }))}
               placeholder="Не выбрана"
             />
           </Field>
         ) : null}
         <Field label="Примечания">
-          <TextInput value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
+          <TextInput value={form.note} onChange={(e) => patch({ note: e.target.value })} />
         </Field>
       </Card>
 

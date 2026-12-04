@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Avatar, Card, Icon, Tabs, type AvatarTone, type IconName, Page } from '../ui/components';
 import { useApp } from '../store';
 import { countRows } from '../db/repo';
-import { auditSummary } from '../lib/audit';
+import { auditSummaryCached } from '../lib/audit';
 import { cloudState } from '../lib/yadisk';
 import { fmtDateTime } from '../lib/format';
 
@@ -32,7 +32,7 @@ export default function MorePage() {
   const [tab, setTab] = useState<MoreTab>('data');
   // Проверка данных — дело небыстрое, поэтому считаем её только при изменениях
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const auditSub = useMemo(() => auditSummary(), [revision]);
+  const auditSub = useMemo(() => auditSummaryCached(revision), [revision]);
 
   const dataItems: { to: string; title: string; sub: string; icon: IconName; tone: AvatarTone }[] = [
     { to: '/finance', title: 'Финансы', sub: `${countRows('finance_ops')} операций · начислено, поступило, в семью`, icon: 'receipt', tone: 'ok' },

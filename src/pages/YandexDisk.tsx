@@ -285,6 +285,10 @@ export default function YandexDiskPage() {
             дополняются и обновляются)
           </span>
         </label>
+        <div className="small muted">
+          При обмене одной и той же записи побеждает более свежая правка — поставить нужно ту
+          версию, которую правили позже. «Загружать заменой» оставляет ровно то, что в облаке.
+        </div>
         <div className="divider" />
         <div className="small muted">Значки и документы</div>
         <Button

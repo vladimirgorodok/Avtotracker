@@ -3,7 +3,7 @@
  * сразу перейти в карточку записи.
  */
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Card, Empty, Icon, type IconName, Page, SearchBar } from '../ui/components';
 import { useApp } from '../store';
@@ -28,11 +28,30 @@ export default function Search() {
   const revision = useApp((s) => s.revision);
   // Запрос держим в адресе: вернувшись из карточки, человек увидит прежние находки
   const [params, setParams] = useSearchParams();
-  const query = params.get('q') ?? '';
+  const urlQuery = params.get('q') ?? '';
+  // Поле ввода отзывчивое, а поиск запускаем с задержкой: иначе на каждую букву
+  // пересобирается вся база, и клавиатура «залипает» на больших данных
+  const [query, setQuery] = useState(urlQuery);
+  const [settled, setSettled] = useState(urlQuery);
+
+  useEffect(() => {
+    setQuery(urlQuery);
+    setSettled(urlQuery);
+  }, [urlQuery]);
+
+  useEffect(() => {
+    if (query === settled) return;
+    const id = setTimeout(() => {
+      setSettled(query);
+      setParams(query ? { q: query } : {}, { replace: true });
+    }, 180);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
 
   // Находки пересобираем и после правок в данных
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const result = useMemo(() => globalSearch(query), [revision, query]);
+  const result = useMemo(() => globalSearch(settled), [revision, settled]);
   const groups = useMemo(
     () =>
       SEARCH_KINDS.map((k) => ({
@@ -43,15 +62,11 @@ export default function Search() {
     [result],
   );
 
-  const needle = query.trim();
+  const needle = settled.trim();
 
   return (
     <Page title="Поиск по всему" onBack={() => navigate(-1)}>
-      <SearchBar
-        value={query}
-        onChange={(v) => setParams(v ? { q: v } : {}, { replace: true })}
-        autoFocus
-      />
+      <SearchBar value={query} onChange={setQuery} autoFocus />
 
       {needle === '' ? (
         <Card>
