@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDb } from '../db';
 import { reportBoot } from '../lib/boot';
+import { TruckMark } from './TruckMark';
 import { useBootProgress } from '../lib/useBootProgress';
 import { plural } from '../lib/format';
 import { autoSyncWanted, startSync } from '../lib/yadisk-auto';
@@ -184,6 +185,14 @@ export function StartScreen({ onDone }: { onDone: () => void }) {
   return (
     <div className="boot-screen" role="dialog" aria-modal="true" aria-label="Запуск приложения">
       <div className="boot-body">
+        {/* Фура едет: колёса крутятся, под ней бежит разметка */}
+        <div className="boot-road" aria-hidden="true">
+          <div className="boot-truck">
+            <TruckMark />
+          </div>
+          <span className="boot-road-dash" />
+        </div>
+
         <div className="boot-mark" aria-hidden="true">
           <span className="boot-mark-title">АвтоБаза</span>
           <span className="boot-mark-sub">Путевые листы, перевозки, топливо</span>

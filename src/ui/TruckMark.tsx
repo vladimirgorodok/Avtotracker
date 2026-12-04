@@ -1,6 +1,9 @@
 /**
- * Рисунок фуры — им пользуются экран закрытия приложения и дорога в нём.
- * Отдельной заставки при запуске больше нет: её заменил экран с прогрессом.
+ * Рисунок фуры — им пользуются экран запуска и экран закрытия приложения.
+ *
+ * Колёса крутятся, пока фура «едет»: вращается только диск с шиной внутри
+ * группы колеса, поэтому рисунок остаётся тем же, а движение видно. При
+ * «уменьшении движения» в системе анимация выключается стилями.
  */
 
 export function TruckMark() {
@@ -68,6 +71,7 @@ export function TruckMark() {
         </clipPath>
 
         <g id="sp-wheel">
+          <g className="wheel-spin">
           <circle r="46" fill="url(#sp-tire)" />
           <circle r="46" fill="none" stroke="#080b0e" strokeWidth="2.5" />
           <circle r="40.5" fill="none" stroke="#4d5762" strokeWidth="3.5" opacity="0.5" />
@@ -90,11 +94,18 @@ export function TruckMark() {
             <circle cx="3.4" cy="-5.9" r="2.2" />
           </g>
           <circle r="3.4" fill="#c8d2dc" />
+          </g>
         </g>
       </defs>
 
-      {/* тень на дороге */}
+      {/* тень на дороге: с ней фура «стоит» на месте */}
       <ellipse cx="492" cy="356" rx="446" ry="19" fill="#04101e" opacity="0.45" />
+      {/* полосы скорости позади прицепа — фура едет */}
+      <g className="truck-speed" fill="none" stroke="#eafcff" strokeLinecap="round" opacity="0.35">
+        <path d="M 20 150 h 54" strokeWidth="5" />
+        <path d="M 8 186 h 78" strokeWidth="4" />
+        <path d="M 26 222 h 48" strokeWidth="5" />
+      </g>
 
       {/* ================= ПОЛУПРИЦЕП ================= */}
       <g>

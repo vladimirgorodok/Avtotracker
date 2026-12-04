@@ -732,6 +732,9 @@ async function main() {
     check('прогресс показан внизу', startHtml.includes('boot-foot'));
     check('полоса прогресса есть', startHtml.includes('boot-bar'));
     check('видно, сколько процентов', startHtml.includes('boot-foot-percent'));
+    check('на экране запуска есть фура', startHtml.includes('splash-truck-svg'));
+    check('колёса крутятся', readFileSync('src/ui/TruckMark.tsx', 'utf8').includes('wheel-spin'));
+    check('под фурой бежит разметка', readFileSync('src/ui/StartScreen.tsx', 'utf8').includes('boot-road-dash'));
     check(
       'заставки в приложении больше нет',
       !readFileSync('src/App.tsx', 'utf8').includes('Splash'),
