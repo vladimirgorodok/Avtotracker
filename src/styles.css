@@ -1266,6 +1266,9 @@ button.save-badge {
   align-items: center;
 }
 
+/* Уведомления не должны перехватывать нажатия: раньше плашка во всю ширину
+   накрывала кнопку под собой, и нажатие уходило в пустоту. Ширина — по тексту,
+   а прозрачные поля вокруг сообщения пропускают клики к странице. */
 .toasts {
   position: fixed;
   left: 50%;
@@ -1273,9 +1276,12 @@ button.save-badge {
   bottom: calc(var(--nav-h) + 16px);
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
   z-index: 60;
-  width: min(92vw, 480px);
+  width: auto;
+  max-width: min(92vw, 480px);
+  pointer-events: none;
 }
 
 .toast {
@@ -1286,6 +1292,8 @@ button.save-badge {
   font-size: 14px;
   box-shadow: var(--shadow);
   cursor: pointer;
+  pointer-events: auto;
+  max-width: 100%;
 }
 
 .toast-ok {

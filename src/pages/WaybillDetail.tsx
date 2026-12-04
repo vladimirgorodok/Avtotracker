@@ -38,7 +38,8 @@ export default function WaybillDetail() {
   const [showExtra, setShowExtra] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   /** Создание листа идёт один раз: строгий режим запускает эффект дважды */
-  const creating = useRef(id);
+  /** Какой id эффект уже обработал: «new» не должен создавать запись дважды */
+  const creating = useRef<string | null>(null);
   /** Лист на сегодня уже есть — спрашиваем, открыть его или завести второй */
   const [twin, setTwin] = useState<string | null>(null);
 

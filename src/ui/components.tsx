@@ -246,11 +246,18 @@ export function Select<T extends string>({
 
   useEffect(() => {
     if (!open) return;
-    function onDocDown(e: MouseEvent) {
+    // На телефоне нажатие приходит как touchstart, а не mousedown: без него
+    // список не закрывался, оставался открытым поверх следующего поля и
+    // перехватывал нажатия
+    function onDocDown(e: Event) {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     }
     document.addEventListener('mousedown', onDocDown);
-    return () => document.removeEventListener('mousedown', onDocDown);
+    document.addEventListener('touchstart', onDocDown, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('touchstart', onDocDown);
+    };
   }, [open]);
 
   function pick(v: T | null) {
@@ -338,7 +345,14 @@ export function SelectMenu<T extends string>({
             role="option"
             aria-selected={value === null}
             className={`select-option ${value === null ? 'is-active' : ''}`}
-            onClick={() => onPick(null)}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              // Поле обёрнуто в <label>: без этого клик по пункту всплывал бы
+              // до него, «нажимал» кнопку поля заново и список не закрывался
+              e.preventDefault();
+              e.stopPropagation();
+              onPick(null);
+            }}
           >
             <span className="select-label muted">{placeholder}</span>
           </button>
@@ -350,7 +364,12 @@ export function SelectMenu<T extends string>({
             role="option"
             aria-selected={o.value === value}
             className={`select-option ${o.value === value ? 'is-active' : ''}`}
-            onClick={() => onPick(o.value)}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onPick(o.value);
+            }}
           >
             {o.logo ? <OptionAvatar logo={o.logo} /> : anyLogo ? <OptionAvatar /> : null}
             <span className="select-label">{o.label}</span>

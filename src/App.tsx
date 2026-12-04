@@ -33,6 +33,7 @@ import OrderFromFiles from './pages/OrderFromFiles';
 import PictureFinder from './pages/PictureFinder';
 import Search from './pages/Search';
 import UpdatePage from './pages/Update';
+import RulesPage from './pages/Rules';
 import { seedIfEmpty } from './db/seed';
 import { insertRow, uid, waybillRepo } from './db/repo';
 import { prevMonthKey, todayIso } from './lib/format';
@@ -514,6 +515,7 @@ export default function App() {
                   <Route path="/yadisk" element={<YandexDisk />} />
                   <Route path="/update" element={<UpdatePage />} />
                   <Route path="/audit" element={<Audit />} />
+                  <Route path="/rules" element={<RulesPage />} />
                   <Route path="/assistant" element={<Assistant />} />
                   <Route path="/assistant/order" element={<OrderFromFiles />} />
                   <Route path="/assistant/pictures" element={<PictureFinder />} />

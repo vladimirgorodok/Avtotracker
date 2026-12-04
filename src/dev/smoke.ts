@@ -146,7 +146,7 @@ async function main() {
   useApp.getState().init();
 
   console.log('\n1. Схема и справочники');
-  eq('версия схемы', db.schemaVersion(), 3);
+  eq('версия схемы', db.schemaVersion(), 4);
   check('настройки созданы', repo.countRows('settings') > 0);
   check('грузы созданы', repo.countRows('cargo_types') >= 10);
   check('АЗС созданы', repo.countRows('fuel_stations') >= 8);
@@ -357,7 +357,7 @@ async function main() {
 
   console.log('\n9. Резервная копия: выгрузка и импорт');
   const dump = dumpAll();
-  check('в выгрузке есть все таблицы', Object.keys(dump).length === 13);
+  check('в выгрузке есть все таблицы', Object.keys(dump).length === 14);
   check('перевозка попала в выгрузку', dump.trips.some((t) => t.id === tripId));
 
   const backup = JSON.stringify({ app: 'avtobaza', version: 1, tables: dump, settings: [] });
@@ -3793,7 +3793,7 @@ async function main() {
 
     // Поле живёт в схеме базы: у старых записей оно ноль, миграция ничего не теряет
     check('поле family есть в схеме', schemaSource.includes('ADD COLUMN family REAL NOT NULL DEFAULT 0'));
-    check('схема поднята до версии 3', schemaSource.includes('SCHEMA_VERSION = 3'));
+    check('схема поднята до версии 4', schemaSource.includes('SCHEMA_VERSION = 4'));
     check('в типе операции есть family', typesSource.includes('family: number;'));
     // Поле показываем только у «поступило»: у начисления отчисления нет
     check('поле «В семью» видно у поступившего', detailSource.includes('label="В семью"'));
@@ -3997,7 +3997,7 @@ async function main() {
     check('на Главной есть «Закрыть смену»', homeSource.includes('Закрыть смену'));
     check('закрытие смены — пиктограммой в карточке листа', homeSource.includes('className="shift-finish"'));
     check('у кнопки закрытия понятный знак-флажок', homeSource.includes('name="flag"'));
-    check('на главной видно и прицеп', homeSource.includes('прицеп ${trailer.plate'));
+    check('на главной видно и прицеп', homeSource.includes('<Badge>Прицеп</Badge>'));
     check('показатель «На руках» на Главной', homeSource.includes('В семью') && homeSource.includes('onHand'));
     check('плашки ведут в финансы', homeSource.includes("onClick={() => navigate('/finance')}"));
 
@@ -4049,10 +4049,9 @@ async function main() {
     check('есть пиктограмма фуры', compSource.includes('truck: ('));
     check('есть фирменный знак Яндекс Диска', compSource.includes('yadisk: ('));
     const homeSource = readFileSync('src/pages/Home.tsx', 'utf8');
-    check('машина на главной — с пиктограммой фуры', homeSource.includes("icon={vehicle?.kind === 'trailer' ? 'box' : 'truck'}"));
-    check('машина на главной — одной строкой', homeSource.includes('veh-line'));
-    check('строка машины выделена стилем', css.includes('.veh-line'));
-    check('номер прицепа виден рядом', homeSource.includes('прицеп'));
+    check('на главной карточка «Автомобиль и смена»', homeSource.includes('title="Автомобиль и смена"'));
+    check('в карточке фура, а не легковой', homeSource.includes("vehicle.kind === 'tractor' ? 'truck' : 'box'"));
+    check('в карточке виден прицеп', homeSource.includes('<Badge>Прицеп</Badge>'));
 
     // Кнопка закрытия листа — в правом нижнем углу
     check('кнопка закрытия в углу карточки', css.includes('.wb-card .shift-finish') && css.includes('bottom: 14px'));
@@ -4484,6 +4483,229 @@ async function main() {
     eq('старая правка запись не портит', repo.refs.place(placeId)?.name, 'Новое с другого телефона');
     eq('старая правка пропущена', res2.updated, 0);
     repo.softDelete('places', placeId);
+  }
+
+  console.log('\n45. Правила заявок и типовой груз');
+  {
+    const { readFileSync } = await import('node:fs');
+    const rules = await import('../lib/rules');
+    const ord = await import('../lib/order');
+
+    // Справочники: фирма «Озон», её места и типовой груз
+    const cargo = repo.insertRow('cargo_types', { name: 'Товары Озон', icon: '', note: '#тест' });
+    const ozonCompany = repo.insertRow('companies', {
+      name: 'Озон Тест',
+      cargo_type_id: null,
+      logo: '',
+      note: '#тест',
+    });
+    const ozonLoad = repo.insertRow('places', {
+      name: 'Озон Склад Тест',
+      company_id: ozonCompany,
+      address: 'Москва, склад Озон',
+      lat: null,
+      lon: null,
+      contact: '',
+      load_type: 'rear',
+      cargo_type_id: cargo,
+      note: '#тест',
+    });
+    const ozonUnload = repo.insertRow('places', {
+      name: 'Озон Пункт Тест',
+      company_id: ozonCompany,
+      address: 'Тверь, пункт Озон',
+      lat: null,
+      lon: null,
+      contact: '',
+      load_type: null,
+      cargo_type_id: null,
+      note: '#тест',
+    });
+
+    // Правило руками: Озон → Озон
+    const made = rules.learnRule({
+      kind: 'unload',
+      fromKind: 'place',
+      fromName: 'Озон Склад Тест',
+      toName: 'Озон Пункт Тест',
+      auto: false,
+    });
+    check('правило сохраняется', made !== null);
+    eq('правило находится по месту погрузки', rules.findRule('unload', { company: '', place: 'Озон Склад Тест' })?.to_name, 'Озон Пункт Тест');
+    eq('правило находится по фирме', rules.findRule('unload', { company: 'Озон Тест', place: 'Другое' })?.to_name, 'Озон Пункт Тест');
+
+    // Заявка только с погрузкой: выгрузка и груз подставляются сами
+    const draft = ord.buildDraft({
+      title: 'Тест правила',
+      cargo: '',
+      weight: null,
+      amount: null,
+      vehicle: '',
+      note: '',
+      missing: [],
+      comment: '',
+      points: [
+        {
+          kind: 'load',
+          date: '2026-08-01',
+          company: 'Озон Тест',
+          place: 'Озон Склад Тест',
+          address: 'Москва, склад Озон',
+          contact: '',
+          coords: '',
+          cargo: '',
+          weight: null,
+          note: '',
+        },
+      ],
+    });
+    const unloadPoint = draft.points.find((p) => p.kind === 'unload');
+    check('выгрузка появилась по правилу', Boolean(unloadPoint));
+    eq('выгрузка — место из правила', unloadPoint?.placeKey, 'озон пункт тест');
+    check('в заявке сказано, почему подставлено', draft.learned.some((l) => l.includes('по правилу')));
+    eq('типовой груз места погрузки подставлен', draft.cargo, 'Товары Озон');
+
+    // Груз можно поменять: заявка с другим грузом правило не перебивает
+    const withCargo = ord.buildDraft({
+      title: 'Тест груза',
+      cargo: 'Паллеты',
+      weight: null,
+      amount: null,
+      vehicle: '',
+      note: '',
+      missing: [],
+      comment: '',
+      points: [
+        {
+          kind: 'load',
+          date: '2026-08-02',
+          company: 'Озон Тест',
+          place: 'Озон Склад Тест',
+          address: 'Москва, склад Озон',
+          contact: '',
+          coords: '',
+          cargo: '',
+          weight: null,
+          note: '',
+        },
+      ],
+    });
+    eq('груз из заявки главнее типового', withCargo.cargo, 'Паллеты');
+
+    // Обучение по истории: два одинаковых рейса дают правило
+    const wb = repo.insertRow('waybills', {
+      date_out: '2026-08-01',
+      odometer_out: 1,
+      fuel_out: 1,
+      vehicle_id: null,
+      trailer_id: null,
+      status: 'closed',
+      name: '2026-08-01 — 2026-08-02',
+    });
+    for (let i = 0; i < 2; i++) {
+      const trip = repo.insertRow('trips', {
+        waybill_id: wb,
+        cargo_type_id: cargo,
+        weight: null,
+        amount: null,
+        note: '#тест',
+        status: 'done',
+      });
+      repo.insertRow('trip_points', {
+        trip_id: trip,
+        seq: 1,
+        kind: 'load',
+        place_id: ozonLoad,
+        plan_date: '2026-08-01',
+        fact_date: '2026-08-01',
+        load_type: null,
+        cargo_type_id: null,
+        weight: null,
+        status: 'done',
+        note: '',
+      });
+      repo.insertRow('trip_points', {
+        trip_id: trip,
+        seq: 2,
+        kind: 'unload',
+        place_id: ozonUnload,
+        plan_date: '2026-08-02',
+        fact_date: '2026-08-02',
+        load_type: null,
+        cargo_type_id: null,
+        weight: null,
+        status: 'done',
+        note: '',
+      });
+    }
+    // Убираем ручное правило, чтобы проверить именно обучение
+    for (const r of rules.listRules()) rules.removeRule(r.id);
+    const learned = rules.learnFromHistory();
+    check('по истории нашлось правило', learned.total > 0);
+    eq('правило по истории ведёт на ту же выгрузку', rules.findRule('unload', { company: 'Озон Тест', place: 'Озон Склад Тест' })?.to_name, 'Озон Пункт Тест');
+    eq('правило про груз тоже найдено', rules.findRule('cargo', { company: 'Озон Тест', place: 'Озон Склад Тест' })?.to_name, 'Товары Озон');
+
+    // Экран правил собирается и показывает список
+    const { renderToString } = await import('react-dom/server');
+    const { createElement } = await import('react');
+    const { MemoryRouter } = await import('react-router-dom');
+    const RulesPage = (await import('../pages/Rules')).default;
+    const html = renderToString(
+      createElement(MemoryRouter, { initialEntries: ['/rules'] }, createElement(RulesPage as never)) as never,
+    );
+    check('экран правил собирается', html.includes('Правила заявок'));
+    check('на экране есть обучение по истории', html.includes('Найти правила по истории'));
+    check('правило показано словами', html.includes('выгрузка Озон Пункт Тест'));
+
+    // Пункт меню ведёт на правила
+    const moreSource = readFileSync('src/pages/More.tsx', 'utf8');
+    check('правила есть в меню «Ещё»', moreSource.includes("to: '/rules'"));
+
+    // Та же подстановка в обычной карточке поездки
+    const tripSource = readFileSync('src/pages/TripDetail.tsx', 'utf8');
+    check('карточка поездки берёт типовой груз места', tripSource.includes('applyKnownLoad'));
+    check('карточка поездки добавляет выгрузку по правилу', tripSource.includes("kind: 'unload'"));
+    check('о подстановке сказано словами', tripSource.includes('Подставлено:'));
+
+    // Типовой груз у точки погрузки ставится и в самой поездке заявки
+    const orderSource = readFileSync('src/lib/order.ts', 'utf8');
+    check('заявка берёт типовой груз места', orderSource.includes('типовой для места'));
+
+    // Правило по фирме работает и для другого склада той же фирмы
+    const otherPlace = repo.insertRow('places', {
+      name: 'Озон Другой Склад Тест',
+      company_id: ozonCompany,
+      address: 'Москва, второй склад',
+      lat: null,
+      lon: null,
+      contact: '',
+      load_type: null,
+      cargo_type_id: null,
+      note: '#тест',
+    });
+    eq(
+      'правило по фирме работает для любого её склада',
+      rules.findRule('unload', { company: 'Озон Тест', place: 'Озон Другой Склад Тест' })?.to_name,
+      'Озон Пункт Тест',
+    );
+    // Выключенное правило не применяется
+    // Выключаем все правила про выгрузку и проверяем, что они не применяются
+    const all = rules.listRules('unload');
+    for (const r of all) rules.setRuleEnabled(r.id, false);
+    eq('выключенные правила не работают', rules.findRule('unload', { company: 'Озон Тест', place: 'Озон Склад Тест' }), null);
+    for (const r of all) rules.setRuleEnabled(r.id, true);
+    check('включённые снова работают', rules.findRule('unload', { company: 'Озон Тест', place: 'Озон Склад Тест' }) !== null);
+    repo.softDelete('places', otherPlace);
+
+    // Уборка
+    for (const r of rules.listRules()) rules.removeRule(r.id);
+    repo.softDelete('waybills', wb);
+    repo.softDeleteWhere('trip_points', "deleted = 0 AND trip_id IN (SELECT id FROM trips WHERE note = '#тест')", []);
+    repo.softDeleteWhere('trips', "note = '#тест'", []);
+    repo.softDelete('cargo_types', cargo);
+    repo.softDelete('places', ozonLoad);
+    repo.softDelete('places', ozonUnload);
+    repo.softDelete('companies', ozonCompany);
   }
 
   console.log(`\nПроверок пройдено: ${passed}, ошибок: ${failed}`);

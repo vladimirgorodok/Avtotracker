@@ -1087,6 +1087,7 @@ const UNDO_TABLES = [
   'refuelings',
   'finance_ops',
   'attachments',
+  'order_rules',
 ];
 
 type SavedValue = string | number | null | Uint8Array;

@@ -540,6 +540,23 @@ export default function OrderFromFiles() {
               </div>
             ) : null}
 
+            {draft.learned.length > 0 ? (
+              <div className="alert alert-info">
+                <Icon name="ai" />
+                <div>
+                  <b>Подставлено само — проверьте</b>
+                  {draft.learned.map((line) => (
+                    <div key={line} className="small">
+                      • {line}
+                    </div>
+                  ))}
+                  <div className="small muted">
+                    Это правило или типовой груз места погрузки. Ниже всё можно изменить.
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
             <Field label="Название поездки">
               <TextInput value={draft.title} onChange={(e) => patch({ title: e.target.value })} />
             </Field>
@@ -590,7 +607,11 @@ export default function OrderFromFiles() {
                         {place?.name || 'Место не выбрано'}
                         {place?.company ? ` · ${place.company}` : ''}
                       </span>
+                      {p.byRule ? <Badge tone="info">по правилу</Badge> : null}
                     </div>
+                    {p.byRule ? (
+                      <div className="small muted">{p.byRule}</div>
+                    ) : null}
                     <div className="grid-2">
                       <Field label="Тип">
                         <Select
@@ -609,7 +630,7 @@ export default function OrderFromFiles() {
                     <Field label="Место">
                       <Select
                         value={p.placeKey || null}
-                        onChange={(v) => patchPoint(i, { placeKey: v ?? '' })}
+                        onChange={(v) => patchPoint(i, { placeKey: v ?? '', byRule: undefined })}
                         placeholder="Не указано"
                         options={draft.places.map((pl) => ({
                           value: pl.key,

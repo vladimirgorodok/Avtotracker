@@ -4,8 +4,13 @@ import { Avatar, Card, Icon, Tabs, type AvatarTone, type IconName, Page } from '
 import { useApp } from '../store';
 import { countRows } from '../db/repo';
 import { auditSummaryCached } from '../lib/audit';
+import { rulesSummary } from '../lib/rules';
 import { cloudState } from '../lib/yadisk';
 import { fmtDateTime } from '../lib/format';
+
+function rulesSub(): string {
+  return rulesSummary();
+}
 
 function diskSub(): string {
   const s = cloudState();
@@ -49,6 +54,7 @@ export default function MorePage() {
     { to: '/update', title: 'Обновление', sub: 'Проверить новую версию на GitHub', icon: 'download', tone: 'info' },
     { to: '/data', title: 'Обмен данными', sub: 'Экспорт, импорт, резервные копии', icon: 'share', tone: 'accent' },
     { to: '/audit', title: 'Проверка данных', sub: auditSub, icon: 'check', tone: 'ok' },
+    { to: '/rules', title: 'Правила заявок', sub: rulesSub(), icon: 'ai', tone: 'warn' },
     { to: '/assistant', title: 'ИИ-помощник', sub: 'Разбор заявок и расчёты', icon: 'ai', tone: 'warn' },
     { to: '/assistant/pictures', title: 'Значки и логотипы', sub: 'Подбор картинок по названию', icon: 'search', tone: 'info' },
     { to: '/settings', title: 'Настройки', sub: 'Ставки, тема, оформление', icon: 'settings', tone: 'brand' },

@@ -153,28 +153,42 @@ export default function Home({ onCreate }: { onCreate: () => void }) {
           />
         ) : null}
 
-        {/* Машина — одной строкой: на главной важнее смена и следующая точка */}
-        <button
-          type="button"
-          className="veh-line clickable"
+        {/* Тягач и прицеп — как раньше: карточкой, чтобы обе машины были видны */}
+        <Card
+          title="Автомобиль и смена"
+          actions={<Icon name="truck" />}
+          className="clickable"
           onClick={() => navigate('/vehicles')}
         >
-          <Avatar
-            tone="brand"
-            logo={vehicle?.logo}
-            icon={vehicle?.kind === 'trailer' ? 'box' : 'truck'}
-          />
-          <span className="li-main">
-            <span className="li-title">
-              {vehicle ? vehicle.name : 'Автомобиль ещё не добавлен'}
-            </span>
-            <span className="li-sub">
-              {vehicle ? vehicle.plate || 'Номер не указан' : 'Добавьте машину в справочник'}
-              {trailer ? ` · прицеп ${trailer.plate || trailer.name}` : ''}
-            </span>
-          </span>
-          <Icon name="nav" size={16} />
-        </button>
+          {vehicle ? (
+            <div className="stack-sm">
+              <div className="row">
+                <Avatar
+                  tone="brand"
+                  logo={vehicle.logo}
+                  icon={vehicle.kind === 'tractor' ? 'truck' : 'box'}
+                />
+                <div className="li-main">
+                  <div className="veh-name">{vehicle.name}</div>
+                  <div className="veh-plate">{vehicle.plate || 'Номер не указан'}</div>
+                </div>
+                <Badge>Тягач</Badge>
+              </div>
+              {trailer ? (
+                <div className="row">
+                  <Avatar tone="accent" logo={trailer.logo} icon="box" />
+                  <div className="li-main">
+                    <div className="veh-name">{trailer.name}</div>
+                    <div className="veh-plate">{trailer.plate || 'Номер не указан'}</div>
+                  </div>
+                  <Badge>Прицеп</Badge>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="muted small">Автомобиль ещё не добавлен</div>
+          )}
+        </Card>
 
         {data.openSummaries.length > 1 ? (
           <Card

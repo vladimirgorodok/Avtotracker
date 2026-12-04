@@ -3,7 +3,7 @@
  * Версия хранится в PRAGMA user_version.
  */
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const V1 = `
 CREATE TABLE IF NOT EXISTS vehicles (
@@ -223,4 +223,26 @@ const V3 = `
 ALTER TABLE finance_ops ADD COLUMN family REAL NOT NULL DEFAULT 0;
 `;
 
-export const MIGRATIONS: string[] = [V1, V2, V3];
+/**
+ * v4: правила заявки — «если погрузка такая, то выгрузка такая».
+ * Заводятся руками или сами находятся по истории перевозок.
+ */
+const V4 = `
+CREATE TABLE IF NOT EXISTS order_rules (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'unload',
+  from_kind TEXT NOT NULL DEFAULT 'company',
+  from_name TEXT NOT NULL DEFAULT '',
+  to_name TEXT NOT NULL DEFAULT '',
+  hits INTEGER NOT NULL DEFAULT 0,
+  auto INTEGER NOT NULL DEFAULT 1,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_order_rules_from ON order_rules (from_name);
+`;
+
+export const MIGRATIONS: string[] = [V1, V2, V3, V4];

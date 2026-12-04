@@ -286,6 +286,32 @@ export function refuelKindLabel(v: RefuelKind | null | undefined): string {
   return REFUEL_KINDS.find((x) => x.value === v)?.label ?? '—';
 }
 
+/**
+ * Правило заявки: если у погрузки это место или фирма, то у выгрузки — вот это.
+ *
+ * Водитель заводит правило один раз («загрузка Озон — выгрузка Озон»), и новая
+ * заявка сама подставляет нужное место у выгрузки. Может быть и правило про
+ * груз: у такой-то погрузки всегда везут такой-то груз.
+ */
+export type RuleKind = 'unload' | 'cargo';
+
+export interface OrderRule extends BaseRow {
+  kind: RuleKind;
+  /** С чего начинается: фирма или место погрузки */
+  from_kind: 'company' | 'place';
+  /** Название как его видит человек; по нему правило и находится */
+  from_name: string;
+  /** Что подставить: название места или груза */
+  to_name: string;
+  /** Сколько раз правило подтвердили — по нему видно, что правило не случайное */
+  hits: number;
+  /** 1 — правило придумано приложением, 0 — заведено руками */
+  auto: Flag;
+  /** 1 — правило работает, 0 — выключено человеком */
+  enabled: Flag;
+  note: string;
+}
+
 /** Список таблиц для экспорта и синхронизации */
 export const TABLES = [
   'vehicles',
@@ -301,6 +327,7 @@ export const TABLES = [
   'refuelings',
   'finance_ops',
   'attachments',
+  'order_rules',
 ] as const;
 
 export type TableName = (typeof TABLES)[number];

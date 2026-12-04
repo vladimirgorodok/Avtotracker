@@ -12,6 +12,7 @@ import { autoTripAmount } from './calc';
 import { insertRow, refs, uid, updateRow, waybillRepo } from '../db/repo';
 import { parseCoords, todayIso } from './format';
 import { nameScore, normalizeName } from './names';
+import { findRule, learnRule } from './rules';
 import { bytesToDataUrl, downscaleImage } from './files';
 import { decodeText } from './backup';
 import type { AppSettings, Company, Id, Place, TripPointKind } from '../types';
@@ -478,6 +479,8 @@ export interface OrderDraftPoint {
   note: string;
   cargo: string;
   placeKey: string;
+  /** Что подставило приложение и откуда: видно в заявке, можно изменить */
+  byRule?: string;
 }
 
 export interface OrderDraft {
@@ -492,6 +495,8 @@ export interface OrderDraft {
   points: OrderDraftPoint[];
   places: OrderPlaceDraft[];
   companies: OrderCompanyDraft[];
+  /** Пояснения: что приложение подставило по правилам и по типовому грузу */
+  learned: string[];
 }
 
 /** Ключ места: одинаковые места из разных точек объединяются */
@@ -565,7 +570,7 @@ export function buildDraft(order: ParsedOrder): OrderDraft {
     if (!p.place && !p.address) missing.push(`место точки ${i + 1}`);
   });
 
-  return syncCompanies({
+  const draft: OrderDraft = {
     title: order.title,
     cargo: order.cargo,
     vehicle: order.vehicle,
@@ -574,6 +579,7 @@ export function buildDraft(order: ParsedOrder): OrderDraft {
     amount: order.amount,
     comment: order.comment,
     missing: [...new Set(missing)],
+    learned: [],
     points: order.points.map((p) => ({
       kind: p.kind,
       date: p.date,
@@ -583,7 +589,132 @@ export function buildDraft(order: ParsedOrder): OrderDraft {
     })),
     places: [...placeDrafts.values()],
     companies: [],
+  };
+
+  return syncCompanies(applyRules(draft));
+}
+
+/* ------------------------------------------------------------------ */
+/* Правила и типовой груз                                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Подставить в черновик то, что приложение уже знает:
+ *
+ *  - груз из типового груза места погрузки: у «Озон» всегда «Товары» —
+ *    значит, в новой поездке груз уже стоит, но его можно поменять;
+ *  - правило «если погрузка Озон, то выгрузка Озон»: если в заявке выгрузка
+ *    пустая, ставим место из правила;
+ *  - правило про груз, если груза в заявке нет вовсе.
+ *
+ * Ничего не затираем: заполняем только пустые места и пустой груз, а в
+ * `learned` пишем, что именно подставлено и почему — это видно на экране.
+ */
+export function applyRules(draft: OrderDraft): OrderDraft {
+  const learned: string[] = [];
+
+  // Откуда едем: первая погрузка заявки
+  const load = draft.points.find((p) => p.kind === 'load');
+  if (!load) return { ...draft, learned };
+
+  const loadPlace = draft.places.find((p) => p.key === load.placeKey);
+  if (!loadPlace) return { ...draft, learned };
+
+  // 1. Груз из типового груза места погрузки (или фирмы, если у места не задан)
+  const linkedPlace = loadPlace.action === 'link' && loadPlace.linkId ? refs.place(loadPlace.linkId) : null;
+  const linkedCompany = linkedPlace?.company_id ? refs.company(linkedPlace.company_id) : null;
+  const typical =
+    (linkedPlace?.cargo_type_id ? refs.cargoType(linkedPlace.cargo_type_id) : null) ??
+    (linkedCompany?.cargo_type_id ? refs.cargoType(linkedCompany.cargo_type_id) : null);
+
+  let cargo = draft.cargo;
+  if (!cargo.trim() && typical) {
+    cargo = typical.name;
+    learned.push(`Груз «${typical.name}» — типовой для места ${linkedPlace?.name ?? loadPlace.name}`);
+  }
+
+  // 2. Груз по правилу: если для этой погрузки он уже известен
+  if (!cargo.trim()) {
+    const rule = findRule('cargo', {
+      company: loadPlace.company || linkedCompany?.name || '',
+      place: loadPlace.name || linkedPlace?.name || '',
+    });
+    if (rule && Number(rule.enabled) !== 0) {
+      cargo = rule.to_name;
+      learned.push(`Груз «${rule.to_name}» — по правилу из прошлых рейсов`);
+    }
+  }
+
+  // 3. Правило про выгрузку: только если выгрузка в заявке пустая
+  const points = draft.points.map((p) => ({ ...p }));
+  const unloadRule = findRule('unload', {
+    company: loadPlace.company || linkedCompany?.name || '',
+    place: loadPlace.name || linkedPlace?.name || '',
   });
+  if (unloadRule && Number(unloadRule.enabled) !== 0) {
+    const hasUnload = points.some((p) => p.kind === 'unload' && p.placeKey);
+    if (!hasUnload) {
+      const key = placeKeyOf(unloadRule.to_name, '', '');
+      const exists = draft.places.some((p) => p.key === key);
+      const places = exists
+        ? draft.places
+        : [
+            ...draft.places,
+            {
+              key,
+              name: unloadRule.to_name,
+              address: '',
+              contact: '',
+              coords: '',
+              company: '',
+              note: '',
+              action: 'add' as const,
+              linkId: null,
+              linkName: '',
+              score: 0,
+              reasons: [],
+              fill: [],
+              fillEnabled: true,
+              points: [],
+            },
+          ];
+      // Новая выгрузка — на день позже последней точки
+      const lastDate = points.map((p) => p.date).filter(Boolean).sort().slice(-1)[0];
+      const date = lastDate ? addDaysTo(lastDate, 1) : '';
+      points.push({
+        kind: 'unload',
+        date,
+        note: '',
+        cargo: '',
+        placeKey: key,
+        byRule: `выгрузка по правилу: ${unloadRule.from_name} → ${unloadRule.to_name}`,
+      });
+      learned.push(
+        `Выгрузка «${unloadRule.to_name}» — по правилу «${unloadRule.from_name} → ${unloadRule.to_name}»`,
+      );
+      return syncCompanies({ ...draft, cargo, points, places, learned });
+    }
+    // Выгрузка уже есть, но место пустое — подставим найденное
+    const emptyUnload = points.find((p) => p.kind === 'unload' && !p.placeKey);
+    if (emptyUnload) {
+      const key = placeKeyOf(unloadRule.to_name, '', '');
+      const exists = draft.places.some((p) => p.key === key);
+      emptyUnload.placeKey = key;
+      emptyUnload.byRule = `выгрузка по правилу: ${unloadRule.from_name} → ${unloadRule.to_name}`;
+      learned.push(`Выгрузка «${unloadRule.to_name}» — по правилу`);
+      return syncCompanies({ ...draft, cargo, points, places: exists ? draft.places : draft.places, learned });
+    }
+  }
+
+  return syncCompanies({ ...draft, cargo, points, learned });
+}
+
+/** Дата ГГГГ-ММ-ДД плюс дни, без внешних зависимостей */
+function addDaysTo(iso: string, days: number): string {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return '';
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 /** Пересобрать список фирм после правки мест: решения пользователя остаются */
@@ -756,6 +887,9 @@ export function applyDraft(draft: OrderDraft, settings: AppSettings): ApplyOrder
     status: 'planned',
   });
 
+  // Запоминаем то, что уже сложилось: в следующий раз предложим сами
+  learnFromDraft(draft);
+
   draft.points.forEach((p, index) => {
     const placeId = p.placeKey ? placeIds.get(p.placeKey) ?? null : null;
     const place = placeId ? refs.place(placeId) : null;
@@ -782,6 +916,37 @@ export function applyDraft(draft: OrderDraft, settings: AppSettings): ApplyOrder
     cargoAdded,
     pointsCount: draft.points.length,
   };
+}
+
+/**
+ * Сохранить в правила то, что человек подтвердил созданием поездки:
+ * «у этой погрузки такая выгрузка» и «у этой погрузки такой груз».
+ * Так приложение учится и на заявках, которые ввёл вручную.
+ */
+function learnFromDraft(draft: OrderDraft): void {
+  const load = draft.points.find((p) => p.kind === 'load');
+  if (!load?.placeKey) return;
+  const loadPlace = draft.places.find((p) => p.key === load.placeKey);
+  if (!loadPlace) return;
+  const linked = loadPlace.action === 'link' && loadPlace.linkId ? refs.place(loadPlace.linkId) : null;
+  const company = loadPlace.company || (linked?.company_id ? refs.company(linked.company_id)?.name ?? '' : '');
+  const placeName = loadPlace.name || linked?.name || '';
+  const fromKind: 'company' | 'place' = company.trim() ? 'company' : 'place';
+  const fromName = company.trim() || placeName;
+  if (!fromName.trim()) return;
+
+  const unload = [...draft.points].reverse().find((p) => p.kind === 'unload' && p.placeKey);
+  if (unload) {
+    const unloadPlace = draft.places.find((p) => p.key === unload.placeKey);
+    const to = unloadPlace?.name || (unloadPlace?.linkId ? refs.place(unloadPlace.linkId)?.name ?? '' : '');
+    if (to && normalizeName(to) !== normalizeName(placeName)) {
+      learnRule({ kind: 'unload', fromKind, fromName, toName: to, auto: false });
+    }
+  }
+
+  if (draft.cargo.trim()) {
+    learnRule({ kind: 'cargo', fromKind, fromName, toName: draft.cargo.trim(), auto: false });
+  }
 }
 
 /** Итог словами: что сделали со справочниками и поездкой */

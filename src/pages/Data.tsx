@@ -22,6 +22,7 @@ const CLEARABLE: TableName[] = [
   'trip_points',
   'refuelings',
   'finance_ops',
+  'order_rules',
 ];
 
 export default function DataPage() {

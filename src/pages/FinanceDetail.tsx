@@ -27,7 +27,8 @@ export default function FinanceDetail() {
   const [opId, setOpId] = useState(id);
   const [form, setForm] = useState<FinanceOp | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const creating = useRef(id);
+  /** Какой id эффект уже обработал: «new» не должен создавать запись дважды */
+  const creating = useRef<string | null>(null);
 
   useEffect(() => {
     if (id !== 'new') {

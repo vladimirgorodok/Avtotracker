@@ -24,6 +24,7 @@ export const TABLE_TITLES: Record<TableName, string> = {
   refuelings: 'Заправки',
   finance_ops: 'Финансы',
   attachments: 'Документы',
+  order_rules: 'Правила заявок',
 };
 
 function dumpTable(table: TableName): Record<string, unknown>[] {

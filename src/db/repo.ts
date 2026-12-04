@@ -154,6 +154,7 @@ export function dbStats(): { total: number; schemaVersion: number; storage: stri
     'trip_points',
     'refuelings',
     'finance_ops',
+    'order_rules',
     'settings',
   ];
   let total = 0;

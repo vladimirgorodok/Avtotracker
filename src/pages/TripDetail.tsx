@@ -19,6 +19,7 @@ import { PlacePicker } from '../ui/PlacePicker';
 import { useApp } from '../store';
 import { insertRow, refs, softDelete, tripRepo, uid, updateRow, waybillRepo } from '../db/repo';
 import { autoTripAmount, summarizeTrip } from '../lib/calc';
+import { findRule } from '../lib/rules';
 import {
   chargeTrip,
   deleteTrip,
@@ -47,7 +48,8 @@ export default function TripDetail() {
   const [pointMore, setPointMore] = useState(false);
   const [pickerFor, setPickerFor] = useState<'draft' | null>(null);
   /** Одна копия режима загрузки: смена id перезапускает эффект, а он не должен повторяться */
-  const creating = useRef(id);
+  /** Какой id эффект уже обработал: «new» не должен создавать запись дважды */
+  const creating = useRef<string | null>(null);
 
   useEffect(() => {
     if (id !== 'new') {
@@ -179,9 +181,66 @@ export default function TripDetail() {
     else insertRow('trip_points', { id: d.id, ...payload });
     renumberPoints(form!.id);
     refreshTripStatus(form!.id);
+
+    // Погрузку сохранили — подставляем то, что уже знаем об этом месте:
+    // его типовой груз и (если выгрузки ещё нет) выгрузку по правилу
+    if (d.kind === 'load') applyKnownLoad(d.place_id);
+
     touch();
     setPointDraft(null);
     setEditPoint(null);
+  }
+
+  /**
+   * Что приложение знает про эту погрузку: типовой груз места (или фирмы) и
+   * правило «если погрузка такая, то выгрузка такая». Подставляем только
+   * пустое — вписанное руками не трогаем, а в уведомлении видно, что откуда.
+   */
+  function applyKnownLoad(placeId: Id | null) {
+    const place = refs.place(placeId);
+    if (!place) return;
+    const company = refs.company(place.company_id);
+    const said: string[] = [];
+
+    if (form!.cargo_type_id === null) {
+      const typical =
+        (place.cargo_type_id ? refs.cargoType(place.cargo_type_id) : null) ??
+        (company?.cargo_type_id ? refs.cargoType(company.cargo_type_id) : null);
+      if (typical) {
+        updateRow('trips', form!.id, { cargo_type_id: typical.id });
+        setForm({ ...form!, cargo_type_id: typical.id });
+        said.push(`груз «${typical.name}» — типовой для этого места`);
+      }
+    }
+
+    const hasUnload = points.some((p) => p.kind === 'unload');
+    if (!hasUnload) {
+      const rule = findRule('unload', { company: company?.name ?? '', place: place.name });
+      if (rule) {
+        const target = refs.places().find((p) => p.name === rule.to_name);
+        const id = uid();
+        const lastDate = points.map((p) => p.fact_date ?? p.plan_date).filter(Boolean).sort().slice(-1)[0];
+        insertRow('trip_points', {
+          id,
+          trip_id: form!.id,
+          seq: points.length + 1,
+          kind: 'unload',
+          place_id: target?.id ?? null,
+          plan_date: lastDate ? addDays(lastDate, 1) : todayIso(),
+          fact_date: null,
+          load_type: target?.load_type ?? null,
+          cargo_type_id: target?.cargo_type_id ?? null,
+          weight: null,
+          status: 'planned',
+          note: 'по правилу',
+        });
+        renumberPoints(form!.id);
+        refreshTripStatus(form!.id);
+        said.push(`выгрузка «${rule.to_name}» — по правилу`);
+      }
+    }
+
+    if (said.length > 0) notify(`Подставлено: ${said.join('; ')}`, 'info');
   }
 
   function removePoint(p: TripPoint) {

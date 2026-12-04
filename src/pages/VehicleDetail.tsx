@@ -39,7 +39,8 @@ export default function VehicleDetail() {
     note: '',
   });
   /** Создание идёт один раз: строгий режим запускает эффект дважды */
-  const creating = useRef(id);
+  /** Какой id эффект уже обработал: «new» не должен создавать запись дважды */
+  const creating = useRef<string | null>(null);
 
   useEffect(() => {
     if (id !== 'new') {
