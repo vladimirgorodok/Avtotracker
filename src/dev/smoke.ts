@@ -718,16 +718,27 @@ async function main() {
     }
   }
 
-  /** Заставка при запуске */
+  /** Отдельной заставки нет: её заменил экран запуска с прогрессом */
   try {
-    const { Splash } = await import('../ui/Splash');
-    const html = renderToString(createElement(Splash as never, { onDone: () => {} } as never) as never);
-    check('Заставка: собирается', html.length > 400, `(${html.length} символов)`);
-    check('Заставка: показывает название', html.includes('АвтоБаза'));
-    check('Заставка: рисует фуру', html.includes('splash-truck-svg'));
-    check('Заставка: есть полоса загрузки', html.includes('splash-bar'));
+    const { readFileSync } = await import('node:fs');
+    const startHtml = renderToString(
+      createElement(
+        (await import('../ui/StartScreen')).StartScreen as never,
+        { onDone: () => {} } as never,
+      ) as never,
+    );
+    check('экран запуска собирается', startHtml.length > 400, `(${startHtml.length} символов)`);
+    check('на экране запуска есть название', startHtml.includes('АвтоБаза'));
+    check('прогресс показан внизу', startHtml.includes('boot-foot'));
+    check('полоса прогресса есть', startHtml.includes('boot-bar'));
+    check('видно, сколько процентов', startHtml.includes('boot-foot-percent'));
+    check(
+      'заставки в приложении больше нет',
+      !readFileSync('src/App.tsx', 'utf8').includes('Splash'),
+    );
+    check('файла заставки нет', !readFileSync('src/ui/StartScreen.tsx', 'utf8').includes('splash-truck-svg'));
   } catch (e) {
-    check('Заставка: собирается', false, e instanceof Error ? e.message : String(e));
+    check('экран запуска собирается', false, e instanceof Error ? e.message : String(e));
   }
 
   /** Отступы системных панелей: приложение рисуется во весь экран (Android 15+) */
@@ -748,7 +759,7 @@ async function main() {
       css.indexOf("[data-palette='teal']") > css.indexOf("[data-theme='dark']"),
     );
     check('Свечение берёт цвет из гаммы', css.includes('rgba(var(--brand-rgb)'));
-    check('Заставка берёт фон из гаммы', css.includes('background: var(--splash-bg)'));
+    check('экран запуска берёт фон из гаммы', css.includes('background: var(--grad-deep)'));
     check('Поле выбора — своя раскрывашка, а не <select>', css.includes('.select-trigger'));
     check('Раскрытый список выбора со своим фоном', css.includes('.select-menu'));
     check('В списке выбора видно логотип записи', css.includes('.opt-avatar'));
@@ -3050,9 +3061,9 @@ async function main() {
 
     // Оформление — в стиле заставки
     check('экран закрытия найден в оформлении', exitStart > 0 && exitCss.length > 500);
-    check('фон взят у заставки', exitCss.includes('var(--splash-bg)'));
+    check('фон взят из гаммы приложения', exitCss.includes('var(--splash-bg)') || exitCss.includes('var(--grad-deep)'));
     check('фура уезжает при выходе', exitCss.includes('.exit-truck-away'));
-    check('дорога с разметкой — как на заставке', exitSource.includes('splash-dash'));
+    check('дорога с разметкой у экрана закрытия', exitSource.includes('splash-dash'));
     check('полоса прогресса со своим заполнением', exitCss.includes('.exit-bar span'));
     check('уважает «уменьшение движения»', exitCss.includes('prefers-reduced-motion'));
 
@@ -3589,9 +3600,9 @@ async function main() {
     const autoSource = readFileSync('src/lib/yadisk-auto.ts', 'utf8');
     const exitSource = readFileSync('src/ui/ExitScreen.tsx', 'utf8');
 
-    // Окно показывается после заставки и только когда есть с кем обмениваться
-    check('окно обмена подключено в приложении', appSource.includes('startPhase === \'show\' ? <StartScreen'));
-    check('окно ждёт конца заставки', appSource.includes("setStartPhase(autoSyncWanted() ? 'show' : 'done')"));
+    // Экран запуска показывается сразу и сам уступает место приложению
+    check('экран запуска подключён в приложении', appSource.includes('<StartScreen onDone={finishStart} />'));
+    check('обмен сам решает, нужен ли он', startSource.includes('autoSyncWanted()'));
     check('без облака окно не показывается', autoSource.includes('export function autoSyncWanted()'));
     check(
       'автобмен выключен — окна нет',
@@ -3618,39 +3629,32 @@ async function main() {
     check('при неудаче можно открыть приложение', startSource.includes('Открыть приложение'));
     check('при неудаче видно причину', startSource.includes("'err', reason(e)"));
     check('во время обмена можно пропустить', startSource.includes('Пропустить'));
-    check('видно, что обмен идёт, а не завис', startSource.includes('exit-timer'));
+    check('видно, что запуск идёт, а не завис', startSource.includes('boot-foot-timer'));
     check('долгий обмен можно смотреть до конца', !startSource.includes('HOLD_MS'));
-    check('окно не уходит само по времени', !/setTimeout\(\(\) => \{\s*put\('cloud'/.test(startSource));
     check('вход открывается ровно один раз', startSource.includes('opened.current = true'));
 
-    // Не мигает при быстром обмене
-    check('окно держится на виду хотя бы чуть-чуть', startSource.includes('MIN_MS'));
-    check('фура уезжает перед показом приложения', startSource.includes('exit-truck-away'));
-    check('пока идёт обмен, «Назад» не выходит', appSource.includes("if (startPhase === 'show') return;"));
-    check(
-      'значки строки состояния светлые, пока окно на экране',
-      appSource.includes("splashDone && startPhase !== 'show'"),
-    );
+    // Не мигает при быстром запуске
+    check('экран держится на виду хотя бы чуть-чуть', startSource.includes('MIN_MS'));
+    check('пока идёт запуск, «Назад» не выходит', appSource.includes('if (!startDone) return;'));
+    check('значки строки состояния светлые, пока экран на виду', appSource.includes('if (startDone) applyStatusBarTheme'));
 
-    // Оформление — то же, что у экрана закрытия
-    check('оформление взято у экрана закрытия', startSource.includes('className="exit-screen"'));
-    check('та же фура и дорога, что на заставке', startSource.includes('TruckMark') && startSource.includes('splash-dash'));
-    check('прогресс показывается полосой и списком', startSource.includes('aria-valuenow'));
+    // Прогресс — внизу экрана: сообщение, процент и полоса
+    check('прогресс показан полосой', startSource.includes('aria-valuenow'));
+    check('сообщение о подготовке базы внизу', startSource.includes('boot-foot-text'));
     check('экран закрытия не тронут', exitSource.includes('pushOnExit((stage) =>'));
+    check('фура осталась у экрана закрытия', exitSource.includes('TruckMark'));
 
     // Сам экран собирается: видно заголовок, шаги и пропуск
     const mod = await import('../ui/StartScreen');
     const html = renderToString(
       createElement(mod.StartScreen as never, { onDone: () => {} }) as never,
     );
-    check('окно запуска показывает заголовок', html.includes('Проверяю и обновляю'));
+    check('экран запуска показывает название', html.includes('АвтоБаза'));
     check(
       'видно все шаги',
-      html.includes('Проверяю данные на устройстве') &&
-        html.includes('Обмен с Яндекс Диском') &&
-        html.includes('Открываю приложение'),
+      html.includes('Данные на устройстве') && html.includes('Обмен с Яндекс Диском'),
     );
-    check('пропуск виден сразу', html.includes('Пропустить'));
+    check('пропуск виден во время запуска', html.includes('Пропустить'));
   }
 
   console.log('\n33. Сохранение на виду: индикатор в шапке');
@@ -4421,9 +4425,16 @@ async function main() {
     const indexSource = readFileSync('index.html', 'utf8');
     check('масштаб страницы не запрещён', !indexSource.includes('maximum-scale'));
 
-    // Заставка короткая
-    const splashSource = readFileSync('src/ui/Splash.tsx', 'utf8');
-    check('заставка короче трёх секунд', splashSource.includes('const DURATION = 1400'));
+    // Заставки больше нет — запуск показывает сам экран с прогрессом
+    check('файла заставки нет', !(() => {
+      try {
+        readFileSync('src/ui/Splash.tsx');
+        return true;
+      } catch {
+        return false;
+      }
+    })());
+    check('экран запуска рисует прогресс внизу', readFileSync('src/ui/StartScreen.tsx', 'utf8').includes('boot-foot'));
 
     // Пустой список из-за фильтра месяца объясняется, а не выглядит поломкой
     for (const page of ['Home.tsx', 'Trips.tsx', 'Waybills.tsx', 'Finance.tsx', 'Refuelings.tsx']) {

@@ -1,49 +1,37 @@
 /**
- * Окно обмена при запуске приложения.
+ * Экран запуска. Заменяет собой прежнюю заставку: приложение сразу показывает
+ * этот экран, а не тратит секунды на отдельную анимацию.
  *
- * Показывается сразу после заставки, если облако настроено: база пишется на
- * устройство, затем идёт обмен — свои изменения выгружаем, чужую свежую копию
- * забираем. Оформление и шаги те же, что у экрана закрытия, поэтому окно
- * выглядит знакомо.
- *
- * Обмен не держит приложение закрытым: ошибку видно, можно повторить или
- * открыть приложение без обмена. Обмен идёт целиком на виду — окно не уходит
- * само по времени, закрыть его раньше можно кнопкой «Пропустить».
+ * Внизу — что происходит сейчас и полоса прогресса: подготовка базы, затем
+ * (если облако настроено) обмен с Яндекс Диском. Обмен виден целиком, его
+ * можно пропустить; при ошибке — повторить или открыть приложение без обмена.
+ * Закрывается сам, как только всё готово.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDb } from '../db';
+import { reportBoot } from '../lib/boot';
+import { useBootProgress } from '../lib/useBootProgress';
 import { plural } from '../lib/format';
-import { startSync } from '../lib/yadisk-auto';
+import { autoSyncWanted, startSync } from '../lib/yadisk-auto';
 import { applyStatusBarLightIcons, applyStatusBarTheme, useApp } from '../store';
-import { Icon, type IconName } from './components';
-import { TruckMark } from './Splash';
 
-type StepState = 'wait' | 'run' | 'done' | 'skip' | 'err';
+type Phase = 'base' | 'cloud' | 'done' | 'error';
 
 interface Step {
   key: string;
   title: string;
-  icon: IconName;
-  state: StepState;
+  state: 'wait' | 'run' | 'done' | 'skip' | 'err';
   note?: string;
 }
 
-/** Что делаем по порядку. Ключи те же, что у put() ниже. */
-const PLAN: { key: string; title: string; icon: IconName }[] = [
-  { key: 'base', title: 'Проверяю данные на устройстве', icon: 'doc' },
-  { key: 'cloud', title: 'Обмен с Яндекс Диском', icon: 'download' },
-  { key: 'open', title: 'Открываю приложение', icon: 'home' },
+const PLAN = [
+  { key: 'base', title: 'Данные на устройстве' },
+  { key: 'cloud', title: 'Обмен с Яндекс Диском' },
 ];
 
-/** Сколько окно держится на виду: иначе при быстром обмене оно мигало бы */
-const MIN_MS = 800;
-/** Сколько фура уезжает перед показом приложения */
-const LEAVE_MS = 800;
-
-function initialSteps(): Step[] {
-  return PLAN.map((p) => ({ ...p, state: 'wait' as StepState }));
-}
+/** Сколько экран держится на виду: иначе при быстром запуске он мигал бы */
+const MIN_MS = 700;
 
 function reason(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -54,38 +42,41 @@ function wait(ms: number): Promise<void> {
 }
 
 export function StartScreen({ onDone }: { onDone: () => void }) {
-  const [steps, setSteps] = useState<Step[]>(initialSteps);
-  const [sub, setSub] = useState('Смотрю, что нового в облаке');
-  const [trouble, setTrouble] = useState(false);
-  const [leaving, setLeaving] = useState(false);
-  const [settled, setSettled] = useState(false);
+  const [phase, setPhase] = useState<Phase>('base');
+  const [text, setText] = useState('Начинаю работу');
+  const [percent, setPercent] = useState(4);
+  /** Что делает база прямо сейчас: «Читаю данные с устройства» и т. п. */
+  const boot = useBootProgress();
+  const [steps, setSteps] = useState<Step[]>(
+    PLAN.map((p) => ({ ...p, state: 'wait' as const })),
+  );
   const [seconds, setSeconds] = useState(0);
+  const [trouble, setTrouble] = useState('');
   const [attempt, setAttempt] = useState(0);
   const startedFor = useRef(-1);
-  const cancelled = useRef(false);
   const opened = useRef(false);
+  const cancelled = useRef(false);
 
-  /** Открыть приложение — ровно один раз, каким бы путём мы ни пришли */
   const finish = useCallback(() => {
     if (opened.current) return;
     opened.current = true;
     onDone();
   }, [onDone]);
 
-  /** Счётчик времени: по нему видно, что обмен идёт, а не завис */
-  useEffect(() => {
-    if (settled || trouble) return;
-    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
-    return () => clearInterval(id);
-  }, [settled, trouble]);
-
-  const put = useCallback((key: string, state: StepState, note?: string) => {
+  const put = useCallback((key: string, state: Step['state'], note?: string) => {
     setSteps((prev) =>
       prev.map((s) => (s.key === key ? { ...s, state, ...(note !== undefined ? { note } : {}) } : s)),
     );
   }, []);
 
-  /** Уход на тёмный фон: значки строки состояния делаем светлыми, потом возвращаем */
+  /** Счётчик времени: по нему видно, что обмен идёт, а не завис */
+  useEffect(() => {
+    if (phase === 'done' || phase === 'error') return;
+    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [phase]);
+
+  // Значки строки состояния светлые: фон экрана тёмный
   useEffect(() => {
     applyStatusBarLightIcons();
     return () => applyStatusBarTheme(useApp.getState().settings.theme);
@@ -96,24 +87,28 @@ export function StartScreen({ onDone }: { onDone: () => void }) {
     // Строгий режим запускает эффект дважды — работу начинаем один раз
     if (startedFor.current === attempt) return;
     startedFor.current = attempt;
-
     cancelled.current = false;
-    setSteps(initialSteps());
-    setSub('Смотрю, что нового в облаке');
-    setTrouble(false);
-    setLeaving(false);
-    setSettled(false);
+    setTrouble('');
+    setPhase('base');
+    setText('Начинаю работу');
+    setPercent(4);
     setSeconds(0);
+    setSteps(PLAN.map((p) => ({ ...p, state: 'wait' as const })));
 
     void (async () => {
       const at = Date.now();
-      let failed = '';
-
-      // 1. База на устройстве
-      put('base', 'run');
+      put('base', 'run', 'Готовлю базу');
+      // Пока база читается, полоса должна ползти: иначе на медленном телефоне
+      // экран выглядит застывшим на 4%
+      const creep = setInterval(() => {
+        setPercent((p) => (p < 52 ? p + 1 : p));
+      }, 180);
       try {
         const db = await getDb();
-        await db.flush();
+        reportBoot('Проверяю данные', 58);
+        clearInterval(creep);
+        setText('Проверяю данные');
+        setPercent(58);
         const rows = db.rowCount();
         put(
           'base',
@@ -121,44 +116,49 @@ export function StartScreen({ onDone }: { onDone: () => void }) {
           rows > 0 ? `${rows} ${plural(rows, 'запись', 'записи', 'записей')}` : 'Записей пока нет',
         );
       } catch (e) {
-        failed = reason(e);
-        put('base', 'err', failed);
-      }
-
-      if (cancelled.current) return;
-
-      // 2. Облако: свои изменения выгружаем, чужую свежую копию забираем
-      put('cloud', 'run', 'Сверяюсь с облаком');
-      try {
-        const res = await startSync((stage) => put('cloud', 'run', stage.text));
-        put('cloud', res.action === 'off' ? 'skip' : 'done', res.text);
-      } catch (e) {
-        failed = failed || reason(e);
-        put('cloud', 'err', reason(e));
-      }
-
-      if (cancelled.current) return;
-
-      // Обмен может пройти мгновенно — окно всё равно показываем чуть подольше
-      const left = MIN_MS - (Date.now() - at);
-      if (left > 0) await wait(left);
-      if (cancelled.current) return;
-
-      // 3. Приложение: при ошибке сначала спрашиваем, при успехе — просто открываем
-      if (failed) {
-        setTrouble(true);
-        setSub('Обмен не удался — можно повторить или открыть приложение');
-        put('open', 'wait', 'Жду решения');
+        clearInterval(creep);
+        setTrouble(reason(e));
+        put('base', 'err', reason(e));
+        setPhase('error');
         return;
       }
 
-      put('open', 'run', 'Почти готово');
-      setSub('Всё свежее — открываю приложение');
-      setLeaving(true);
-      await wait(LEAVE_MS);
       if (cancelled.current) return;
-      put('open', 'done', 'Готово');
-      setSettled(true);
+
+      // Облако: свои изменения выгружаем, чужую свежую копию забираем
+      if (!autoSyncWanted()) {
+        put('cloud', 'skip', 'Облако не настроено');
+        setPercent(100);
+        setText('Всё готово');
+        setPhase('done');
+        await wait(Math.max(0, MIN_MS - (Date.now() - at)));
+        finish();
+        return;
+      }
+
+      setPhase('cloud');
+      put('cloud', 'run', 'Сверяюсь с облаком');
+      setText('Сверяюсь с облаком');
+      setPercent(66);
+      try {
+        const res = await startSync((stage) => {
+          setText(stage.text);
+          // Обмен показываем честно: полоса ползёт, пока идёт дело
+          setPercent((p) => Math.min(94, p + 3));
+        });
+        put('cloud', res.action === 'off' ? 'skip' : 'done', res.text);
+        setPercent(100);
+      } catch (e) {
+        setTrouble(reason(e));
+        put('cloud', 'err', reason(e));
+        setPhase('error');
+        return;
+      }
+
+      if (cancelled.current) return;
+      setText('Всё готово');
+      setPhase('done');
+      await wait(Math.max(0, MIN_MS - (Date.now() - at)));
       finish();
     })();
   }, [attempt, put, finish]);
@@ -169,81 +169,96 @@ export function StartScreen({ onDone }: { onDone: () => void }) {
     finish();
   }, [finish]);
 
-  const retry = useCallback(() => {
-    setAttempt((a) => a + 1);
-  }, []);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
 
-  const finished = steps.filter((s) => s.state === 'done' || s.state === 'skip' || s.state === 'err').length;
-  const percent = Math.round((finished / steps.length) * 100);
+  const busy = phase === 'base' || phase === 'cloud';
+  const title =
+    phase === 'error'
+      ? 'Запуск не удался'
+      : phase === 'base'
+        ? 'Готовлю данные'
+        : phase === 'cloud'
+          ? 'Проверяю и обновляю'
+          : 'Готово';
 
   return (
-    <div className="exit-screen" role="dialog" aria-modal="true" aria-label="Обмен при запуске">
-      <div className="splash-glow" />
-
-      <div className="exit-stage">
-        <div className={`exit-truck${leaving ? ' exit-truck-away' : ''}`}>
-          <TruckMark />
+    <div className="boot-screen" role="dialog" aria-modal="true" aria-label="Запуск приложения">
+      <div className="boot-body">
+        <div className="boot-mark" aria-hidden="true">
+          <span className="boot-mark-title">АвтоБаза</span>
+          <span className="boot-mark-sub">Путевые листы, перевозки, топливо</span>
         </div>
 
-        <h1 className="exit-title">{trouble ? 'Обмен не удался' : 'Проверяю и обновляю'}</h1>
-        <p className="exit-sub">{sub}</p>
-
-        <div
-          className="exit-bar"
-          role="progressbar"
-          aria-valuenow={percent}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <span style={{ width: `${percent}%` }} />
-        </div>
-
-        <ul className="exit-steps">
+        <div className="boot-steps">
           {steps.map((s) => (
-            <li key={s.key} className={`exit-step exit-step-${s.state}`}>
-              <span className="exit-step-mark">
-                {s.state === 'run' ? null : s.state === 'done' ? (
-                  <Icon name="check" size={14} />
-                ) : s.state === 'err' ? (
-                  <Icon name="warning" size={14} />
-                ) : s.state === 'skip' ? (
-                  <Icon name="close" size={13} />
-                ) : (
-                  <Icon name={s.icon} size={13} />
-                )}
+            <div key={s.key} className={`boot-step boot-step-${s.state}`}>
+              <span className="boot-step-dot" />
+              <span className="boot-step-text">
+                <b>{s.title}</b>
+                {s.note ? <span>{s.note}</span> : null}
               </span>
-              <span className="exit-step-text">
-                <span className="exit-step-title">{s.title}</span>
-                {s.note ? <span className="exit-step-note">{s.note}</span> : null}
-              </span>
-            </li>
+            </div>
           ))}
-        </ul>
+        </div>
 
-        {seconds >= 5 && !settled && !trouble ? (
-          <div className="exit-timer">
-            идёт {seconds} с · обмен идёт целиком на виду — закрыть раньше можно кнопкой «Пропустить»
+        {trouble ? (
+          <div className="boot-error">
+            <b>{title}</b>
+            <span>{trouble}</span>
+            <span className="boot-error-hint">
+              Данные на устройстве целы. Можно повторить или открыть приложение без обмена.
+            </span>
           </div>
         ) : null}
 
-        {trouble ? (
-          <div className="exit-actions">
-            <button className="exit-btn" onClick={retry}>
-              Повторить
-            </button>
-            <button className="exit-btn exit-btn-primary" onClick={skip}>
-              Открыть приложение
-            </button>
-          </div>
-        ) : settled ? null : (
-          <button className="exit-cancel" onClick={skip}>
-            Пропустить
-          </button>
-        )}
+        <div className="boot-actions">
+          {phase === 'error' ? (
+            <>
+              <button className="btn btn-primary" onClick={retry}>
+                Повторить
+              </button>
+              <button className="btn" onClick={skip}>
+                Открыть приложение
+              </button>
+            </>
+          ) : null}
+        </div>
       </div>
 
-      <div className="splash-road">
-        <span className="splash-dash" />
+      {/* Низ экрана: что происходит и прогресс */}
+      <div className="boot-foot">
+        <div className="boot-foot-row">
+          <span className="boot-foot-text">
+            {trouble ? 'Запуск остановлен' : phase === 'base' ? boot.text : text}
+          </span>
+          <span className="boot-foot-percent">
+            {trouble ? '' : `${Math.round(phase === 'base' ? Math.max(percent, boot.percent) : percent)}%`}
+          </span>
+        </div>
+        <div
+          className="boot-bar"
+          role="progressbar"
+          aria-valuenow={Math.round(percent)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <span
+            style={{
+              width: `${Math.max(
+                2,
+                Math.round(phase === 'base' ? Math.max(percent, boot.percent) : percent),
+              )}%`,
+            }}
+          />
+        </div>
+        <div className="boot-foot-actions">
+          {busy && seconds >= 3 ? <span className="boot-foot-timer">идёт {seconds} с</span> : null}
+          {busy ? (
+            <button className="boot-skip" onClick={skip}>
+              Пропустить
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );

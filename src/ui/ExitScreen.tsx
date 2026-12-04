@@ -18,7 +18,7 @@ import { cloudState } from '../lib/yadisk';
 import { pushOnExit } from '../lib/yadisk-auto';
 import { applyStatusBarLightIcons, applyStatusBarTheme, useApp } from '../store';
 import { Icon, type IconName } from './components';
-import { TruckMark } from './Splash';
+import { TruckMark } from './TruckMark';
 
 type StepState = 'wait' | 'run' | 'done' | 'skip' | 'err';
 

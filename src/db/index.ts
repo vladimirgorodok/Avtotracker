@@ -5,6 +5,7 @@
  */
 
 import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
+import { reportBoot } from '../lib/boot';
 import { MIGRATIONS, SCHEMA_VERSION } from './schema';
 import { createPersister, type Persister } from './storage';
 
@@ -35,16 +36,21 @@ export class Db {
     this.blocked = blocked;
   }
 
+  /** Открыть базу; ход дела сообщается через lib/boot (см. reportBoot) */
   static async open(): Promise<Db> {
+    reportBoot('Готовлю движок базы', 10);
     if (!SQL) {
       SQL = await initSqlJs({ locateFile: () => new URL('sql-wasm.wasm', document.baseURI).href });
     }
     const persister = createPersister();
+    reportBoot('Читаю данные с устройства', 40);
     const saved = await persister.load();
     const problem = persister.problem();
+    reportBoot(saved ? 'Открываю базу' : 'Готовлю новую базу', 65);
     const db = saved && saved.length > 0 ? new SQL.Database(saved) : new SQL.Database();
     const inst = new Db(db, persister, problem);
     inst.migrate();
+    reportBoot('Проверяю настройки', 85);
     // Пустую базу сохраняем только если файла не было вовсе. Если файл есть,
     // но прочитать его не удалось, писать поверх нельзя — иначе данные пропадут.
     // Копию на запуске не пересобираем: это полный export всей базы в память;
@@ -267,9 +273,25 @@ export function currentDataVersion(): number {
   return dataVersion;
 }
 
+/**
+ * Открытие базы ровно один раз: экран запуска и приложение просят её
+ * одновременно, а второе открытие создало бы вторую базу в памяти.
+ */
+let opening: Promise<Db> | null = null;
+
 export async function getDb(): Promise<Db> {
-  if (!instance) instance = await Db.open();
-  return instance;
+  if (instance) return instance;
+  if (!opening) {
+    opening = Db.open().then((db) => {
+      instance = db;
+      return db;
+    });
+    // Неудачное открытие не «запоминаем»: следующий раз попробуем заново
+    opening.catch(() => {
+      opening = null;
+    });
+  }
+  return opening;
 }
 
 export function dbSync(): Db {

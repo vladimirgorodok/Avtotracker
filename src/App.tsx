@@ -6,7 +6,6 @@ import { getDb, setSaveErrorHandler } from './db';
 import { applyStatusBarTheme, applyTheme, applyViewMode, useApp } from './store';
 import { Avatar, Confirm, Icon, type IconName, Modal, Toasts } from './ui/components';
 import { QuickMoneyModal, QuickRefuelModal } from './ui/QuickActions';
-import { Splash } from './ui/Splash';
 import { StartScreen } from './ui/StartScreen';
 import { ExitScreen } from './ui/ExitScreen';
 import { ErrorBoundary } from './ui/ErrorBoundary';
@@ -38,7 +37,7 @@ import { seedIfEmpty } from './db/seed';
 import { insertRow, uid, waybillRepo } from './db/repo';
 import { prevMonthKey, todayIso } from './lib/format';
 import { autoFillForNewWaybill, sameWaybill } from './lib/calc';
-import { autoSyncWanted, startAutoSync } from './lib/yadisk-auto';
+import { startAutoSync } from './lib/yadisk-auto';
 import { checkUpdateQuietly } from './lib/update';
 
 function BottomNav({ onCreate }: { onCreate: () => void }) {
@@ -293,18 +292,13 @@ export default function App() {
   const [quick, setQuick] = useState<'refuel' | 'money' | null>(null);
   const [exitOpen, setExitOpen] = useState(false);
   const [askExit, setAskExit] = useState(false);
-  const [splashDone, setSplashDone] = useState(false);
-  // Окно обмена при запуске: ждём конца заставки, затем показываем или пропускаем
-  const [startPhase, setStartPhase] = useState<'wait' | 'show' | 'done'>('wait');
+  // Отдельной заставки нет: экран запуска сразу показывает подготовку базы
+  // и обмен, а потом сам уступает место приложению
+  const [startDone, setStartDone] = useState(false);
   const init = useApp((s) => s.init);
   const settings = useApp((s) => s.settings);
   const dataWarning = useApp((s) => s.dataWarning);
-  const finishSplash = useCallback(() => {
-    setSplashDone(true);
-    // Обмениваться нечем, если облако не настроено или автобмен выключен
-    setStartPhase(autoSyncWanted() ? 'show' : 'done');
-  }, []);
-  const finishStart = useCallback(() => setStartPhase('done'), []);
+  const finishStart = useCallback(() => setStartDone(true), []);
   const openExit = useCallback(() => {
     setCreateOpen(false);
     setAskExit(false);
@@ -312,11 +306,11 @@ export default function App() {
   }, []);
   /** «Назад» на главной: если открыт экран закрытия — возвращаемся, иначе спрашиваем */
   const backFromRoot = useCallback(() => {
-    // Пока идёт обмен при запуске, «Назад» ничего не делает
-    if (startPhase === 'show') return;
+    // Пока идёт запуск, «Назад» ничего не делает
+    if (!startDone) return;
     if (exitOpen) setExitOpen(false);
     else setAskExit(true);
-  }, [exitOpen, startPhase]);
+  }, [exitOpen, startDone]);
 
   useEffect(() => {
     (async () => {
@@ -375,9 +369,9 @@ export default function App() {
   useEffect(() => {
     if (!ready) return;
     applyTheme(settings.theme, settings.palette);
-    // Пока идут тёмные заставка и окно обмена, значки в строке состояния светлые
-    if (splashDone && startPhase !== 'show') applyStatusBarTheme(settings.theme);
-  }, [ready, splashDone, startPhase, settings.theme, settings.palette]);
+    // Пока идёт тёмный экран запуска, значки строки состояния светлые
+    if (startDone) applyStatusBarTheme(settings.theme);
+  }, [ready, startDone, settings.theme, settings.palette]);
 
   useEffect(() => {
     // «Как в телефоне»: тема меняется вместе с системной, без перезапуска
@@ -385,11 +379,11 @@ export default function App() {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => {
       applyTheme('auto', settings.palette);
-      if (splashDone && startPhase !== 'show') applyStatusBarTheme('auto');
+      if (startDone) applyStatusBarTheme('auto');
     };
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
-  }, [ready, settings.theme, settings.palette, splashDone, startPhase]);
+  }, [ready, settings.theme, settings.palette, startDone]);
 
   useEffect(() => {
     // Вид для планшета: в «авто» подбирается по размеру экрана — следим за поворотом
@@ -413,11 +407,10 @@ export default function App() {
 
   useEffect(() => {
     // Проверка обновлений при запуске: тихо, не чаще раза в сутки.
-    // Ждём конца заставки и окна обмена — иначе весточку о новой версии
-    // закрыли бы собой заставка или окно обмена.
-    if (!ready || !splashDone || startPhase === 'show') return;
+    // Ждём конца экрана запуска, чтобы весточка о новой версии не закрылась им.
+    if (!ready || !startDone) return;
     void checkUpdateQuietly();
-  }, [ready, splashDone, startPhase]);
+  }, [ready, startDone]);
 
   useEffect(() => {
     const onHide = () => {
@@ -467,11 +460,9 @@ export default function App() {
   }
 
   if (!ready) {
-    return (
-      <div className="empty">
-        <span className="muted">Готовим базу данных…</span>
-      </div>
-    );
+    // Пока база готовится — тот же экран запуска с полосой снизу, а не
+    // строчка «Готовим базу данных…» сверху
+    return <StartScreen onDone={() => undefined} />;
   }
 
   return (
@@ -550,13 +541,8 @@ export default function App() {
             <Toasts />
           </div>
         </HashRouter>
-      ) : (
-        <div className="empty">
-          <span className="muted">Готовим базу данных…</span>
-        </div>
-      )}
-      {!splashDone && <Splash onDone={finishSplash} />}
-      {startPhase === 'show' ? <StartScreen onDone={finishStart} /> : null}
+      ) : null}
+      {!startDone && <StartScreen onDone={finishStart} />}
       {exitOpen && <ExitScreen onCancel={() => setExitOpen(false)} />}
     </>
   );

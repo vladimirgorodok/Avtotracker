@@ -2902,3 +2902,254 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ============================================================
+   Экран запуска
+   Отдельной заставки больше нет: приложение сразу показывает, что
+   готовит данные. Всё важное — внизу: что происходит и прогресс.
+   ============================================================ */
+
+.boot-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-top: calc(24px + var(--safe-top));
+  padding-left: calc(20px + var(--safe-left));
+  padding-right: calc(20px + var(--safe-right));
+  padding-bottom: calc(20px + var(--safe-bottom));
+  color: #eafcff;
+  background: var(--grad-deep);
+  overflow: hidden;
+}
+
+/* Лёгкое свечение вверху — как на значке, без «анимации на три секунды» */
+.boot-screen::before {
+  content: '';
+  position: absolute;
+  inset: -20% -30% auto -30%;
+  height: 70%;
+  background: radial-gradient(60% 60% at 30% 0%, rgba(var(--brand-rgb), 0.55) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.boot-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: auto 0;
+  max-width: 520px;
+  width: 100%;
+  align-self: center;
+}
+
+.boot-mark {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.boot-mark-title {
+  font-size: clamp(26px, 8vw, 36px);
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.boot-mark-sub {
+  font-size: 13.5px;
+  color: rgba(234, 252, 255, 0.7);
+}
+
+.boot-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.boot-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  color: rgba(234, 252, 255, 0.62);
+}
+
+.boot-step-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.boot-step-text b {
+  font-weight: 600;
+}
+
+.boot-step-text span {
+  font-size: 12.5px;
+  color: rgba(234, 252, 255, 0.55);
+}
+
+.boot-step-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 6px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+}
+
+.boot-step-run {
+  color: #eafcff;
+}
+
+.boot-step-run .boot-step-dot {
+  background: #f0b654;
+  border-color: #f0b654;
+  animation: boot-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes boot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.boot-step-done {
+  color: rgba(234, 252, 255, 0.9);
+}
+
+.boot-step-done .boot-step-dot {
+  background: #45c28d;
+  border-color: #45c28d;
+}
+
+.boot-step-skip .boot-step-dot {
+  opacity: 0.4;
+}
+
+.boot-step-err {
+  color: #ffc2c9;
+}
+
+.boot-step-err .boot-step-dot {
+  background: #ec7a84;
+  border-color: #ec7a84;
+}
+
+.boot-error {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(236, 122, 132, 0.16);
+  border: 1px solid rgba(236, 122, 132, 0.4);
+  font-size: 13.5px;
+}
+
+.boot-error-hint {
+  color: rgba(234, 252, 255, 0.7);
+}
+
+.boot-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.boot-actions:empty {
+  display: none;
+}
+
+/* Низ экрана: сообщение и полоса прогресса */
+.boot-foot {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.boot-foot-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13.5px;
+  color: rgba(234, 252, 255, 0.86);
+}
+
+.boot-foot-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.boot-foot-percent {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  color: #f0b654;
+}
+
+.boot-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(234, 252, 255, 0.16);
+  overflow: hidden;
+}
+
+.boot-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #f0b654, #ffe3ab);
+  transition: width 0.35s ease;
+}
+
+.boot-foot-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  min-height: 20px;
+}
+
+.boot-foot-timer {
+  font-size: 12px;
+  color: rgba(234, 252, 255, 0.55);
+  margin-right: auto;
+}
+
+.boot-skip {
+  border: none;
+  background: none;
+  padding: 4px 2px;
+  font: inherit;
+  font-size: 13px;
+  color: rgba(234, 252, 255, 0.8);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@media (max-width: 430px) {
+  .boot-mark-title {
+    font-size: 30px;
+  }
+
+  .boot-body {
+    gap: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-step-run .boot-step-dot {
+    animation: none;
+  }
+
+  .boot-bar > span {
+    transition: none;
+  }
+}

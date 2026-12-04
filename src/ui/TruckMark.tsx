@@ -1,25 +1,8 @@
-import { useEffect, useState, type CSSProperties } from 'react';
-import { applyStatusBarLightIcons } from '../store';
-
-/** Длительность заставки, мс */
-const DURATION = 1400;
-/** Длительность при включённом «уменьшении движения» */
-const DURATION_REDUCED = 700;
-
-function prefersReducedMotion(): boolean {
-  try {
-    return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  } catch {
-    return false;
-  }
-}
-
 /**
- * Фура — подробный рисунок: полуприцеп со стойками каркаса, контрольной полосой,
- * фонарями, тележкой и опорными ногами; тягач с кабиной, стёклами, зеркалами,
- * фарой, бампером, топливным баком и выхлопной трубой.
- * Боковой вид, все колёса — одна и та же группа sp-wheel.
+ * Рисунок фуры — им пользуются экран закрытия приложения и дорога в нём.
+ * Отдельной заставки при запуске больше нет: её заменил экран с прогрессом.
  */
+
 export function TruckMark() {
   return (
     <svg viewBox="30 40 950 340" className="splash-truck-svg" aria-hidden="true">
@@ -324,59 +307,5 @@ export function TruckMark() {
       <use href="#sp-wheel" transform="translate(688 306)" />
       <use href="#sp-wheel" transform="translate(838 306)" />
     </svg>
-  );
-}
-
-/**
- * Короткая заставка (1,4 с): фура выезжает по дороге, появляется название.
- * Приложение открывают на секунды — смотреть три секунды анимации каждый раз
- * водителю незачем.
- * Нажатие пропускает её, при «уменьшении движения» анимации выключаются.
- */
-export function Splash({ onDone }: { onDone: () => void }) {
-  const [leaving, setLeaving] = useState(false);
-  const [duration] = useState(() => (prefersReducedMotion() ? DURATION_REDUCED : DURATION));
-
-  useEffect(() => {
-    // Фон заставки тёмный — значки строки состояния делаем светлыми
-    applyStatusBarLightIcons();
-  }, []);
-
-  useEffect(() => {
-    const hide = setTimeout(() => setLeaving(true), Math.max(0, duration - 420));
-    const finish = setTimeout(onDone, duration);
-    return () => {
-      clearTimeout(hide);
-      clearTimeout(finish);
-    };
-  }, [duration, onDone]);
-
-  return (
-    <div
-      className={`splash${leaving ? ' splash-leaving' : ''}`}
-      style={{ '--splash-ms': `${duration}ms` } as CSSProperties}
-      onClick={onDone}
-      role="presentation"
-    >
-      <div className="splash-glow" />
-      <div className="splash-horizon" />
-
-      <div className="splash-stage">
-        <div className="splash-truck">
-          <div className="splash-truck-bob">
-            <TruckMark />
-          </div>
-        </div>
-        <h1 className="splash-title">АвтоБаза</h1>
-        <p className="splash-sub">Путевые листы, перевозки, топливо</p>
-        <div className="splash-bar">
-          <span />
-        </div>
-      </div>
-
-      <div className="splash-road">
-        <span className="splash-dash" />
-      </div>
-    </div>
   );
 }
